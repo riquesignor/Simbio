@@ -1,0 +1,57 @@
+# Ambiente completo na sua máquina: PostgreSQL 16 + migrações + API.
+#
+#   cp docker.env.example docker.env      (e preencha as senhas)
+#   docker compose --env-file docker.env up --build
+#   curl http://localhost:3000/saude
+#
+# É só para DESENVOLVIMENTO (e-mail e push só escrevem no log). Para produção use o
+# banco gerenciado (Neon/RDS) e a imagem da API com as variáveis de servidor/.env.example.
+services:
+  banco:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: simbio_dono
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD em docker.env}
+      POSTGRES_DB: simbio
+    ports:
+      - "127.0.0.1:5432:5432"      # só acessível pela sua máquina
+    volumes:
+      - dados-banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U simbio_dono -d simbio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrar:
+    build: ./banco
+    environment:
+      DATABASE_URL_MIGRACAO: postgresql://simbio_dono:${POSTGRES_PASSWORD}@banco:5432/simbio
+      SENHA_SIMBIO_APP: ${SENHA_SIMBIO_APP:?defina SENHA_SIMBIO_APP em docker.env}
+      SENHA_SIMBIO_LEITURA: ${SENHA_SIMBIO_LEITURA:?defina SENHA_SIMBIO_LEITURA em docker.env}
+    depends_on:
+      banco:
+        condition: service_healthy
+
+  servidor:
+    build: ./servidor
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      DATABASE_URL: postgresql://simbio_app:${SENHA_SIMBIO_APP}@banco:5432/simbio
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET em docker.env}
+      CRON_SECRET: ${CRON_SECRET:?defina CRON_SECRET em docker.env}
+      URL_PUBLICA: http://localhost:3000
+      ORIGENS_PERMITIDAS: http://localhost:8081
+      EMAIL_MODO: console
+    ports:
+      - "3000:3000"
+    volumes:
+      - dados-arquivos:/dados
+    depends_on:
+      migrar:
+        condition: service_completed_successfully
+
+volumes:
+  dados-banco:
+  dados-arquivos:

@@ -27,7 +27,8 @@ npm test
 Sobem um PostgreSQL embutido, aplicam as migrações reais de `../banco/migrations`,
 rodam a API e tentam "atacar" as regras: virar admin no cadastro, senha errada, bloqueio
 por tentativas, reuso de refresh token roubado, token de e-mail usado duas vezes, XSS
-na página de confirmação, CORS, JSON gigante. 25 testes.
+na página de confirmação, CORS, JSON gigante, executável disfarçado de imagem, ver arquivo
+ou conversa de outra pessoa, push para quem desligou a categoria. **52 testes.**
 
 ## Rotas
 
@@ -43,6 +44,11 @@ na página de confirmação, CORS, JSON gigante. 25 testes.
 | `GET/POST /auth/redefinir-senha` | Página do link e troca da senha | não |
 | `GET /eu` | Perfil de quem está logado | sim |
 | `POST /eu/alterar-senha` | Troca a senha (exige a atual) e derruba as outras sessões | sim |
+| `PUT /eu/dispositivo` · `DELETE /eu/dispositivo` | Registra/remove o token FCM do aparelho (push) | sim |
+| `POST /arquivos` | Envia arquivo (corpo = os bytes). Confere o tipo real; imagem até 5 MB, outros até 25 MB | sim |
+| `GET /arquivos/:id` | Baixa, só se a pessoa pode ver (dono, foto de perfil, conversa, resumo, post) | sim |
+| `PUT /eu/foto` | Define ou remove a foto de perfil | sim |
+| `POST /tarefas/lembretes-diarios` | Avisa provas, eventos e lembretes (3 dias, 1 dia, no dia). Header `X-Cron-Secret` | segredo |
 
 O app manda `Authorization: Bearer <accessToken>` (vale 15 minutos) e renova com `/auth/refresh`.
 
@@ -85,11 +91,24 @@ Para a demonstração, abra `/saude` uns minutos antes.
 4. No Render: `SMTP_HOST=smtp-relay.brevo.com` · `SMTP_PORT=587` · `SMTP_USUARIO=<login>` ·
    `SMTP_SENHA=<chave SMTP>` · `EMAIL_DE=Simbio <seu-email-confirmado>`.
 
+## Peças prontas para encaixar rotas
+
+- **Push:** `enviarPush({ usuarioId, tipo, titulo, corpo, dados, tag, imagem })` em `src/push/enviar.js`. Respeita as
+  preferências, manda para todos os aparelhos e apaga token morto. O envio real (FCM) está em `push/mensageiro.js`.
+  Quem chama checa "conversa silenciada" antes.
+- **Arquivos:** `armazenamento/` tem a interface (`salvar/ler/apagar`) e o driver de disco. Para S3, crie outro driver
+  com os mesmos 3 métodos. A regra de quem pode ver cada arquivo está em `PODE_VER` (`arquivos.js`): ao criar um recurso
+  que usa arquivo, acrescente a linha dele ali.
+- **Banco com o usuário certo:** `db.transacao(fn, { usuarioId })` já diz ao PostgreSQL quem está logado (RLS).
+  Tarefas do servidor usam `{ sistema: true }`.
+- **Docker:** `Dockerfile` desta pasta e `../docker-compose.yml` (veja o README da raiz).
+
 ## Ainda não feito (próximos passos)
 
-- Perfil, matérias, visibilidade e foto (upload de arquivos: R2/Supabase, a decidir).
+- Perfil (editar, matérias, visibilidade). A foto e o upload já existem.
+- Driver de armazenamento em nuvem (S3 ou compatível), no lugar do disco.
 - Gamificação (check-in, finalizar elo, loja) usando `registrar_movimento` do banco.
-- Ranking, resumos, agenda, posts, elos e chat (WebSocket) e push.
+- Ranking, resumos, agenda, posts, elos e chat (WebSocket). O envio de push existe, falta chamá-lo.
 - Rotas de administrador (aprovar funcionário, suspender, promover).
 - Exportar e excluir os dados de uma pessoa (LGPD): hoje a exclusão funciona no banco,
   mas quem tem XP é **anonimizada**, não apagada.

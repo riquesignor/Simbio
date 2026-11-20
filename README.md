@@ -1,4 +1,65 @@
-# Symbius
+# Simbio — migração para PostgreSQL
+
+> **Em andamento.** O app que está neste repositório ainda usa o Firebase. Estamos trocando, peça por peça,
+> por uma API própria + PostgreSQL, para a versão mobile e a web usarem o mesmo banco.
+> (O texto mais abaixo descreve o app original.)
+
+## Mapa do repositório
+
+| Pasta | O que é | Estado |
+|---|---|---|
+| `banco/` | Migrações SQL do PostgreSQL (37 tabelas), segurança (RLS, papéis) e testes | **Pronto** · [README](banco/README.md) |
+| `servidor/` | API Node.js/Express: login, arquivos, push, lembretes diários | **Base pronta**, faltam as rotas de negócio · [README](servidor/README.md) |
+| `src/api/` | Cliente da API dentro do app (token, renovação, erros) | **Pronto**, nenhuma tela usa ainda |
+| `src/`, `App.tsx` | Telas do app | Ainda no Firebase |
+| `api/`, `vercel.json` | Funções de push na Vercel | Serão **substituídas** por `servidor/` |
+| `firebase.json`, `firestore.rules` | Firebase | Serão **removidos** no fim |
+
+## Rodar tudo
+
+```bash
+# 1) testes (não precisam de banco nem internet)
+cd banco && npm ci && npm test            # 44 testes: estrutura e segurança do banco
+cd ../servidor && npm ci && npm test      # 52 testes: a API de verdade, contra o banco
+
+# 2) ambiente completo com Docker (PostgreSQL + API)
+cp docker.env.example docker.env          # preencha as senhas
+docker compose --env-file docker.env up --build
+curl http://localhost:3000/saude
+
+# 3) app apontando para a API
+cp .env.example .env                      # defina EXPO_PUBLIC_API_URL
+npm ci && npx expo start
+```
+
+O GitHub Actions roda os 3 conjuntos de testes a cada push (`.github/workflows/ci.yml`) e dispara
+os lembretes diários (`lembretes-diarios.yml`).
+
+## Como trabalhar nisto
+
+- **Cada pessoa usa o seu próprio branch do banco** (Neon) e a connection string do papel `simbio_app`;
+  só quem administra o banco usa a do dono. Nada de senha no Git nem no chat.
+- **Mudança no banco = migração nova** (`banco/migrations/005_...sql`), nunca editar uma antiga.
+  `npm run migrar` aplica e recusa migração antiga alterada.
+- **Rota nova da API = teste novo** em `servidor/test/`. Os testes sobem um PostgreSQL de verdade com as
+  migrações reais, então valem como prova de que a regra de segurança funciona.
+- O app **nunca** fala com o banco: só com a API, por `src/api/`. Nem o app nem o cliente decidem XP,
+  papel (`tipo`) ou status: quem decide é o servidor.
+
+## O que falta (ordem sugerida)
+
+1. Perfil: ver/editar, matérias, visibilidade, foto (arquivos já prontos)
+2. Gamificação: check-in, finalizar elo, loja (usar `registrar_movimento` do banco)
+3. Ranking, resumos (curtir/comentar/avaliar), agenda e lembretes, posts
+4. Elos (solicitações, aceite, finalizar) e chat em tempo real (WebSocket), com limpar/apagar e grupos
+5. Rotas de administrador e exportar/excluir dados (LGPD)
+6. Trocar as telas do app, uma por vez, de Firebase para `src/api/`
+7. Trocar o armazenamento de arquivos em disco por S3 ou compatível
+8. Remover Firebase (menos o FCM, que continua como transporte do push), Vercel e EmailJS
+
+---
+
+# Symbius (versão original, Firebase)
 
 Trabalho de Conclusão de Curso (TCC) — um app social/acadêmico mobile feito em React Native (Expo) com backend serverless na Vercel e Firebase como banco de dados e autenticação.
 

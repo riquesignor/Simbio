@@ -34,6 +34,19 @@ const esquema = z.object({
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_USUARIO: z.string().optional(),
   SMTP_SENHA: z.string().optional(),
+
+  // Arquivos (fotos, anexos). "disco" serve para desenvolvimento; em produção troque
+  // por um armazenamento na nuvem (S3 ou compatível) implementando a mesma interface.
+  ARMAZENAMENTO_DRIVER: z.enum(['disco']).default('disco'),
+  ARMAZENAMENTO_DIR: z.string().default('./dados-arquivos'),
+
+  // Push (FCM). Sem as 3 variáveis o servidor só registra no log (desenvolvimento).
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
+
+  // Segredo das tarefas agendadas (lembretes). Sem ele a rota fica desligada.
+  CRON_SECRET: z.string().min(32, 'CRON_SECRET precisa ter pelo menos 32 caracteres').optional(),
 }).superRefine((c, ctx) => {
   if (c.NODE_ENV === 'production' && c.EMAIL_MODO !== 'smtp') {
     ctx.addIssue({ code: 'custom', path: ['EMAIL_MODO'], message: 'Em produção use EMAIL_MODO=smtp' });

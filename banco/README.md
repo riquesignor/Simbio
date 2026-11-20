@@ -19,9 +19,10 @@ Nenhum app fala direto com o banco: só a API. Este repositório cuida **apenas 
 | `migrations/001_base.sql` | 20 tipos, 37 tabelas, 2 visões, chaves, CHECKs, índices e gatilhos |
 | `migrations/002_seguranca.sql` | Papéis (`simbio_app`, `simbio_leitura`), permissões e Row Level Security |
 | `migrations/003_catalogos.sql` | Matérias (27) e cosméticos da loja (11) |
+| `migrations/004_auditoria_exclusao.sql` | Permite anonimizar a auditoria ao excluir uma conta (LGPD) |
 | `scripts/migrar.js` | Aplica as migrações em ordem e registra o que já rodou |
 | `scripts/definir-senhas.js` | Liga o login dos papéis com senhas do `.env` |
-| `scripts/testar-local.js` | 38 testes de segurança num PostgreSQL embutido (sem servidor) |
+| `scripts/testar-local.js` | 44 testes de segurança num PostgreSQL embutido (sem servidor) |
 
 ## Testar na sua máquina (não precisa de banco)
 

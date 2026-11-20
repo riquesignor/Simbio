@@ -80,10 +80,11 @@ const perfil = (u) => ({
   streakDias: u.streak_dias,
   visibilidade: u.visibilidade,
   emailVerificado: !!u.email_verificado_em,
+  fotoId: u.foto_id ?? null,        // baixe em GET /arquivos/:fotoId
 });
 
 const COLUNAS_PERFIL = `id, email, email_verificado_em, nome_completo, ra, serie, curso, sala, tipo,
-  papel_comunidade, status, bio, xp_total, moedas_saldo, streak_dias, visibilidade`;
+  papel_comunidade, status, bio, xp_total, moedas_saldo, streak_dias, visibilidade, foto_id`;
 
 // Conta de aluno ativa ao confirmar o e-mail. Conta de funcionário fica
 // pendente até um administrador aprovar (ninguém vira admin sozinho).

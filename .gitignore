@@ -7,3 +7,7 @@ google-services.json
 
 # build web
 dist/
+
+# Docker local e arquivos enviados no desenvolvimento
+docker.env
+servidor/dados-arquivos/

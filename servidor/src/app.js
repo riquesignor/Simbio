@@ -4,14 +4,18 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { criarRotasAuth, criarRotasEu } from './auth.js';
+import { criarRotasArquivos } from './arquivos.js';
+import { criarRotasDispositivos } from './dispositivos.js';
+import { criarRotasTarefas } from './tarefas/rotas.js';
 
 const LIMITES_PADRAO = {
   global: { windowMs: 60_000, max: 300 },        // por IP, todas as rotas
   auth: { windowMs: 60_000, max: 30 },           // rotas de /auth
   login: { windowMs: 15 * 60_000, max: 8 },      // falhas de login por IP + e-mail
+  upload: { windowMs: 60_000, max: 20 },         // envios de arquivo por usuário
 };
 
-export function criarApp({ cfg, db, enviarEmail, limites = {} }) {
+export function criarApp({ cfg, db, enviarEmail, armazenamento, enviarPush, limites = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
   const app = express();
 
@@ -44,6 +48,9 @@ export function criarApp({ cfg, db, enviarEmail, limites = {} }) {
 
   app.use('/auth', criarRotasAuth({ db, cfg, enviarEmail, limites: lim }));
   app.use('/', criarRotasEu({ db, cfg }));
+  app.use('/', criarRotasDispositivos({ db, cfg }));
+  app.use('/', criarRotasArquivos({ db, cfg, armazenamento, limites: lim }));
+  app.use('/', criarRotasTarefas({ db, cfg, enviarPush }));
 
   app.use((_req, res) => res.status(404).json({ erro: 'nao_encontrado' }));
 

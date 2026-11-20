@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
@@ -7,6 +8,8 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { carregarConfig } from '../src/config.js';
 import { criarDb } from '../src/db.js';
 import { criarApp } from '../src/app.js';
+import { criarArmazenamentoEmDisco } from '../src/armazenamento/disco.js';
+import { criarEnviadorPush } from '../src/push/enviar.js';
 
 const MIGRACOES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'banco', 'migrations');
 
@@ -47,29 +50,45 @@ export async function criarAmbiente({ limites } = {}) {
     URL_PUBLICA: 'http://api.teste',
     ORIGENS_PERMITIDAS: 'https://app.teste',
     EMAIL_MODO: 'console',
+    CRON_SECRET: 'segredo-das-tarefas-de-teste-com-mais-de-32-caracteres',
   });
   const db = criarDb(criarPoolFalso(pg));
+
+  // arquivos num diretório temporário, apagado no fim
+  const dirArquivos = fs.mkdtempSync(path.join(os.tmpdir(), 'simbio-arquivos-'));
+  const armazenamento = criarArmazenamentoEmDisco(dirArquivos);
+
+  // "mensageiro" falso: guarda o que seria enviado ao FCM. `responder` troca a resposta por teste.
+  const envios = [];
+  let responder = (tokens) => tokens.map(() => ({ ok: true }));
+  const mensageiro = {
+    nome: 'teste',
+    async enviar(tokens, msg) { envios.push({ tokens, msg }); return responder(tokens, msg); },
+  };
+  const enviarPush = criarEnviadorPush({ db, mensageiro });
 
   const emails = [];
   const enviarEmail = async (m) => { emails.push(m); };
   const app = criarApp({
-    cfg, db, enviarEmail,
+    cfg, db, enviarEmail, armazenamento, enviarPush,
     limites: limites ?? {
       global: { windowMs: 60_000, max: 10_000 },
       auth: { windowMs: 60_000, max: 10_000 },
       login: { windowMs: 60_000, max: 5 },
+      upload: { windowMs: 60_000, max: 10_000 },
     },
   });
   const servidor = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${servidor.address().port}`;
 
   // chamada HTTP simples
-  async function http(metodo, rota, { corpo, token, cookie, cabecalhos = {}, form } = {}) {
+  async function http(metodo, rota, { corpo, token, cookie, cabecalhos = {}, form, bytes } = {}) {
     const h = { ...cabecalhos };
     if (token) h.authorization = `Bearer ${token}`;
     if (cookie) h.cookie = cookie;
     let body;
     if (form) { h['content-type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(form).toString(); }
+    else if (bytes !== undefined) { h['content-type'] ??= 'application/octet-stream'; body = bytes; }
     else if (corpo !== undefined) { h['content-type'] = 'application/json'; body = JSON.stringify(corpo); }
     const res = await fetch(base + rota, { method: metodo, headers: h, body, redirect: 'manual' });
     const texto = await res.text();
@@ -92,7 +111,12 @@ export async function criarAmbiente({ limites } = {}) {
   };
 
   return {
-    pg, cfg, http, emails, comoDono, tokenDoEmail,
-    fechar: async () => { await new Promise(r => servidor.close(r)); await pg.close(); },
+    pg, cfg, http, emails, comoDono, tokenDoEmail, armazenamento, dirArquivos, enviarPush, envios,
+    responderPush: (fn) => { responder = fn; },
+    fechar: async () => {
+      await new Promise(r => servidor.close(r));
+      await pg.close();
+      fs.rmSync(dirArquivos, { recursive: true, force: true });
+    },
   };
 }
