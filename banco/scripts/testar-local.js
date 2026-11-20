@@ -153,6 +153,22 @@ async function main() {
   await deveFalhar('XP negativo é recusado', () =>
     db.query(`INSERT INTO usuarios (email, nome_completo, ra, xp_total) VALUES ('z@escolas.anchieta.br', 'Zé', 'RA8', -1)`));
 
+  // ── 8. exclusão de conta (LGPD) ──
+  console.log('Exclusão de conta');
+  const saida = await novoUsuario('saida@escolas.anchieta.br', 'Pessoa Saindo', 'RA7');
+  await db.query(`INSERT INTO auditoria (usuario_id, acao) VALUES ($1, 'login')`, [saida]);
+  await db.query(`INSERT INTO sessoes (usuario_id, token_hash, expira_em) VALUES ($1, 'h', now() + interval '1 day')`, [saida]);
+  try {
+    await db.query('DELETE FROM usuarios WHERE id = $1', [saida]);
+    passou('Apagar quem tem histórico de auditoria funciona');
+    igual('Linha de auditoria continua, sem dono', await contar(`SELECT count(*) n FROM auditoria WHERE usuario_id IS NULL AND acao = 'login'`), 1);
+    igual('Sessões somem junto', await contar('SELECT count(*) n FROM sessoes WHERE usuario_id = $1', [saida]), 0);
+  } catch (e) { falhou('Apagar quem tem histórico de auditoria funciona', e.message); }
+  await deveFalhar('Auditoria continua imutável (não dá pra editar a ação)', () =>
+    db.query(`UPDATE auditoria SET acao = 'adulterada'`));
+  await deveFalhar('Quem tem XP no ledger NÃO é apagado de verdade (anonimiza)', () =>
+    db.query('DELETE FROM usuarios WHERE id = $1', [ana]));
+
   await db.close();
   console.log(`\n${ok} passaram, ${falhas} falharam.`);
   if (falhas) process.exit(1);
