@@ -1,0 +1,20 @@
+{
+  "name": "simbio-banco",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Banco de dados PostgreSQL do Simbio (web e mobile): migrações, papéis e testes de segurança.",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "migrar": "node --env-file=.env scripts/migrar.js",
+    "senhas": "node --env-file=.env scripts/definir-senhas.js",
+    "test": "node scripts/testar-local.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.14"
+  }
+}
