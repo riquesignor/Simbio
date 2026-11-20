@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+.vercel
+.env*
+!.env.example
+google-services.json
+
+# build web
+dist/
