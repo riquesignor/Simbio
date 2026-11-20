@@ -6,6 +6,9 @@ import { createStackNavigator } from '@react-navigation/stack';
 import { doc, getDoc } from 'firebase/firestore';
 import { db, auth } from './src/config/firebaseConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { USAR_API } from './src/api/config';
+import { restaurarSessao } from './src/api/auth';
+import { tempoReal } from './src/api/tempoReal';
 import { AppSettingsProvider } from './src/contexts/AppSettingsContext';
 import { NotificacaoProvider } from './src/contexts/NotificacaoProvider';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
@@ -101,6 +104,20 @@ export default function App() {
   useEffect(() => {
     const verificarSessao = async () => {
       try {
+        if (USAR_API) {
+          // API nova: renova a sessão com o refresh token guardado no aparelho (ou cookie, na web)
+          const usuario = await restaurarSessao();
+          if (usuario?.status === 'ativo') {
+            await AsyncStorage.setItem('uid', usuario.id);
+            tempoReal.conectar();
+            setInitialUid(usuario.id);
+            setInitialRoute('Index');
+            return;
+          }
+          await AsyncStorage.removeItem('uid');
+          setInitialRoute('Boasvindas');
+          return;
+        }
         const uid = await AsyncStorage.getItem('uid');
         if (uid) {
           // A sessão do app (uid salvo) só vale junto com a do Firebase Auth:

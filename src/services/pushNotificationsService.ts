@@ -4,6 +4,8 @@ import type { RemoteMessage } from '@react-native-firebase/messaging';
 import { doc, setDoc, deleteField } from 'firebase/firestore';
 import { db, auth } from '../config/firebaseConfig';
 import { API_BASE_URL } from '../config/apiConfig';
+import { USAR_API } from '../api/config';
+import { registrarDispositivo, removerDispositivo } from '../api/push';
 
 // ══════════════════════════════════════════════════════════════════════
 // Push notifications via Firebase Cloud Messaging (FCM nativo) — entrega
@@ -30,6 +32,7 @@ export const pedirPermissaoPush = async (): Promise<boolean> => {
 
 const salvarTokenFcm = async (uid: string, token: string) => {
   try {
+    if (USAR_API) return await registrarDispositivo(token);
     await setDoc(doc(db, 'usuarios', uid), { fcmToken: token }, { merge: true });
   } catch (e) {
     console.log('Erro ao salvar token FCM:', e);
@@ -68,7 +71,12 @@ export const configurarPushParaUsuario = async (uid: string): Promise<() => void
 // No logout: sem isso o aparelho continuaria recebendo push da conta anterior.
 export const removerTokenFcm = async (uid: string) => {
   try {
-    await setDoc(doc(db, 'usuarios', uid), { fcmToken: deleteField() }, { merge: true });
+    if (USAR_API) {
+      const token = rnfb && messagingApp ? await rnfb.getToken(messagingApp).catch(() => null) : null;
+      if (token) await removerDispositivo(token).catch(() => {});
+    } else {
+      await setDoc(doc(db, 'usuarios', uid), { fcmToken: deleteField() }, { merge: true });
+    }
     if (rnfb && messagingApp) await rnfb.deleteToken(messagingApp);
   } catch (e) {
     console.log('Erro ao remover token FCM:', e);

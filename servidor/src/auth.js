@@ -417,9 +417,13 @@ export function exigirLogin({ db, cfg }) {
     const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : null;
     const id = token ? await usuarioDoAcesso(cfg, token) : null;
     if (!id) return res.status(401).json({ erro: 'nao_autenticado', mensagem: 'Faça login.' });
-    const u = (await db.query(`SELECT ${COLUNAS_PERFIL} FROM usuarios WHERE id = $1 AND excluido_em IS NULL`, [id])).rows[0];
+    const u = (await db.query(
+      `SELECT ${COLUNAS_PERFIL}, (ultimo_acesso IS NULL OR ultimo_acesso < now() - interval '1 hour') AS acesso_antigo
+         FROM usuarios WHERE id = $1 AND excluido_em IS NULL`, [id])).rows[0];
     if (!u) return res.status(401).json({ erro: 'nao_autenticado', mensagem: 'Faça login.' });
     if (u.status !== 'ativo') return res.status(403).json({ erro: 'conta_inativa', mensagem: 'Conta inativa.' });
+    // "último acesso" alimenta o decaimento por inatividade; grava no máximo 1x por hora
+    if (u.acesso_antigo) await db.query(`UPDATE usuarios SET ultimo_acesso = now() WHERE id = $1`, [id]);
     req.usuario = u;
     next();
   };

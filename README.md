@@ -9,53 +9,87 @@
 | Pasta | O que é | Estado |
 |---|---|---|
 | `banco/` | Migrações SQL do PostgreSQL (37 tabelas), segurança (RLS, papéis) e testes | **Pronto** · [README](banco/README.md) |
-| `servidor/` | API Node.js/Express: login, arquivos, push, lembretes diários | **Base pronta**, faltam as rotas de negócio · [README](servidor/README.md) |
-| `src/api/` | Cliente da API dentro do app (token, renovação, erros) | **Pronto**, nenhuma tela usa ainda |
-| `src/`, `App.tsx` | Telas do app | Ainda no Firebase |
+| `servidor/` | API Node.js/Express + WebSocket: todas as regras do app | **Pronto** (96 testes) · [README](servidor/README.md) |
+| `src/api/` | Funções prontas que o app chama (uma para cada ação) + tempo real | **Pronto** |
+| `Login`, `Cadastro`, `App.tsx`, sair, push do aparelho | Já trocados, atrás da chave `EXPO_PUBLIC_USAR_API` | **Pronto** |
+| Demais telas em `src/` | Ainda leem o Firestore | **Falta trocar** (guia abaixo) |
 | `api/`, `vercel.json` | Funções de push na Vercel | Serão **substituídas** por `servidor/` |
-| `firebase.json`, `firestore.rules` | Firebase | Serão **removidos** no fim |
+| `firebase.json`, `firestore.rules` | Firebase | Serão **removidos** no fim (o FCM fica, só como transporte do push) |
 
 ## Rodar tudo
 
 ```bash
 # 1) testes (não precisam de banco nem internet)
 cd banco && npm ci && npm test            # 44 testes: estrutura e segurança do banco
-cd ../servidor && npm ci && npm test      # 52 testes: a API de verdade, contra o banco
+cd ../servidor && npm ci && npm test      # 96 testes: a API de verdade, contra o banco
 
-# 2) ambiente completo com Docker (PostgreSQL + API)
-cp docker.env.example docker.env          # preencha as senhas
-docker compose --env-file docker.env up --build
-curl http://localhost:3000/saude
+# 2) API na sua máquina, usando o seu branch do Neon
+cd servidor && cp .env.example .env       # preencha DATABASE_URL (papel simbio_app) e JWT_SECRET
+npm run dev                               # http://localhost:3000/saude
 
 # 3) app apontando para a API
-cp .env.example .env                      # defina EXPO_PUBLIC_API_URL
+cp .env.example .env                      # EXPO_PUBLIC_API_URL e EXPO_PUBLIC_USAR_API
 npm ci && npx expo start
 ```
 
-O GitHub Actions roda os 3 conjuntos de testes a cada push (`.github/workflows/ci.yml`) e dispara
-os lembretes diários (`lembretes-diarios.yml`).
+Com Docker (opcional): `cp docker.env.example docker.env` e `docker compose --env-file docker.env up --build`.
+
+O GitHub Actions roda os testes a cada push (`.github/workflows/ci.yml`) e chama as tarefas diárias
+(lembretes + perda de XP por inatividade) em `tarefas-diarias.yml`.
 
 ## Como trabalhar nisto
 
 - **Cada pessoa usa o seu próprio branch do banco** (Neon) e a connection string do papel `simbio_app`;
   só quem administra o banco usa a do dono. Nada de senha no Git nem no chat.
 - **Mudança no banco = migração nova** (`banco/migrations/005_...sql`), nunca editar uma antiga.
-  `npm run migrar` aplica e recusa migração antiga alterada.
-- **Rota nova da API = teste novo** em `servidor/test/`. Os testes sobem um PostgreSQL de verdade com as
-  migrações reais, então valem como prova de que a regra de segurança funciona.
-- O app **nunca** fala com o banco: só com a API, por `src/api/`. Nem o app nem o cliente decidem XP,
-  papel (`tipo`) ou status: quem decide é o servidor.
+- **Rota nova da API = teste novo** em `servidor/test/`.
+- O app **nunca** fala com o banco: só com a API, por `src/api/`. XP, Sementes, papel (`tipo`) e status
+  quem decide é o servidor: o app só mostra o que ele devolve.
 
-## O que falta (ordem sugerida)
+## Migração das telas (o que falta)
 
-1. Perfil: ver/editar, matérias, visibilidade, foto (arquivos já prontos)
-2. Gamificação: check-in, finalizar elo, loja (usar `registrar_movimento` do banco)
-3. Ranking, resumos (curtir/comentar/avaliar), agenda e lembretes, posts
-4. Elos (solicitações, aceite, finalizar) e chat em tempo real (WebSocket), com limpar/apagar e grupos
-5. Rotas de administrador e exportar/excluir dados (LGPD)
-6. Trocar as telas do app, uma por vez, de Firebase para `src/api/`
-7. Trocar o armazenamento de arquivos em disco por S3 ou compatível
-8. Remover Firebase (menos o FCM, que continua como transporte do push), Vercel e EmailJS
+Toda a lógica já está no servidor e testada. Trocar uma tela é: tirar o `getDoc`/`onSnapshot`/`updateDoc`
+e chamar a função pronta de `src/api` (tudo tipado: o editor completa os campos).
+
+```ts
+import { listarConversas, enviarMensagem, tempoReal, ErroApi } from '../api';
+
+const [conversas, setConversas] = useState<ItemConversa[]>([]);
+const recarregar = () => listarConversas().then(setConversas).catch(e => setAviso((e as ErroApi).message));
+useEffect(() => {
+  recarregar();
+  // no lugar do onSnapshot:
+  return tempoReal.ouvir(ev => { if (ev.tipo === 'mensagem' || ev.tipo === 'conversas') recarregar(); });
+}, []);
+```
+
+Regras rápidas:
+- **Erros**: toda função lança `ErroApi` com `message` já em português, pronta para o toast. `status 0` = sem internet.
+- **Fotos**: `enviarArquivo(uri)` devolve `{ id }`; mostre com `<Image source={fonteDoArquivo(id)} />`. Acabou o base64.
+- **Ids** de pessoas, elos e conversas agora são UUID. O `uid` do AsyncStorage passa a ser o id da API.
+- **Datas** de agenda são texto `AAAA-MM-DD`; as demais vêm em ISO.
+- Teste com `EXPO_PUBLIC_USAR_API=true` no `.env` e o servidor rodando.
+
+| Tela / arquivo | Hoje (Firestore) | Trocar por (`src/api`) |
+|---|---|---|
+| `Index.tsx` (início) | `usuarios`, `posts`, `eventos_admin`, `lembretes`, `conversas`, `match_solicitacoes` | `eu`, `meuXp`, `fazerCheckin`, `listarPosts`, `marcarPostLido`, `listarEventos`, `listarLembretes`, `listarConversas` (badge = soma de `naoLidas`), `listarSolicitacoes` |
+| `Perfil.tsx` | `usuarios`, `medalhas` | `eu`, `verPerfil(id)`, `editarPerfil`, `definirMaterias`, `listarMaterias`, `enviarArquivo` + `definirFoto`, `listarElos`, `exportarMeusDados`, `excluirMinhaConta` |
+| `Perfilpublico.tsx` | `usuarios`, `medalhas` | `verPerfil(id)` (se `restrito`, mostre só nome/foto/nível) |
+| `Configuracoes.tsx`, `AppSettingsContext` | `usuarios`, `lembretes`, `eventos_admin` | `lerPreferencias`, `salvarPreferencias`, `editarPerfil` (visibilidade, online, aparecer no Match), `alterarSenha` |
+| `Leaderboard.tsx` | `usuarios` (lista inteira) | `ranking({ pagina, serie })` |
+| `Loja.tsx`, `gamificationService.ts` | `usuarios` (XP calculado no app) | `loja`, `comprarItem`, `equipar`, `meuXp`. **Apague** o cálculo de XP do app |
+| `Match.tsx` | `usuarios`, `match_solicitacoes`, `conversas` | `descobrir(materias)`, `pedirElo`, `listarSolicitacoes`, `responderSolicitacao`, `listarElos`, `finalizarElo` |
+| `Chat.tsx`, `utils/conversas.ts` | `chats/.../messages` + `onSnapshot` | `verConversa`, `listarMensagens`, `enviarMensagem`, `marcarLida`, `editarMensagem`, `apagarMensagem`, `favoritar`, `limparConversa`, `silenciarConversa`, `denunciarMensagem`, `tempoReal` |
+| `GrupoChat.tsx`, `gruposService.ts`, `convitesService.ts`, `SeletorPessoas.tsx` | `conversas`, `mensagens`, convites | as mesmas do chat + `criarGrupo`, `editarGrupo`, `convidarParaGrupo`, `meusConvites`, `responderConvite`, `sairDoGrupo`, `removerDoGrupo`, `promoverAdmin`, `desbanir` |
+| `FeedResumos.tsx`, `resumosService.ts` | `resumos`, `comentarios` | `listarResumos`, `criarResumo`, `editarResumo`, `apagarResumo`, `reagirResumo`, `avaliarResumo`, `listarComentarios`, `comentar`, `editarComentario`, `apagarComentario` |
+| `Calendario.tsx` | `eventos_admin`, `lembretes` | `listarEventos`, `criarEvento`/`editarEvento`/`apagarEvento` (admin), `listarLembretes`, `criarLembrete`, `editarLembrete`, `apagarLembrete`, `avisosDispensados`, `dispensarAviso` |
+| `Admin.tsx`, `EditorPost.tsx` | `usuarios`, `posts` | `adminNumeros`, `adminListarUsuarios`, `adminAlterarUsuario`, `adminDenuncias`, `adminAnalisarDenuncia`, `publicarPost`, `editarPost`, `postsEmLote` |
+| `denunciasService.ts` | `denuncias` | `denunciarMensagem` |
+| `NotificacaoProvider.tsx` | `onSnapshot` de conversas/solicitações/eventos | `tempoReal.ouvir` (mensagens) e recarregar `listarSolicitacoes`/`meusConvites` ao voltar para o app. **Os disparos de push saem do app**: o servidor já envia sozinho |
+| `pushNotificationsService.ts` | `dispararPush*` chamando a Vercel | Já registra o aparelho na API. Depois de migrar as telas, **apague** `dispararPush`, `dispararPushSerie`, `dispararPushTodos` e `notificarAdmins` |
+
+Quando nenhuma tela usar mais `firebase/firestore` nem `firebase/auth`: ligue `EXPO_PUBLIC_USAR_API=true`
+de vez, apague `src/config/firebaseConfig` (menos o que o FCM usa), `api/`, `vercel.json`, `firestore.rules`.
 
 ---
 

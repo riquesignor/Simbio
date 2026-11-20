@@ -27,6 +27,10 @@ export function criarDb(pool) {
   return { transacao, query: (texto, params) => pool.query(texto, params), pool };
 }
 
+// Colunas do tipo DATE (ex.: data de um lembrete) chegam como texto 'AAAA-MM-DD'.
+// Sem isso o driver as transforma em Date no fuso do SERVIDOR e o dia pode "andar" um.
+pg.types.setTypeParser(1082, (v) => v);
+
 export function criarPool(cfg) {
   const pool = new pg.Pool({
     connectionString: cfg.DATABASE_URL,

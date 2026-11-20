@@ -8,6 +8,9 @@ import { db, auth } from '../config/firebaseConfig';
 import { signOut, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { collection, query, where, getDocs, updateDoc, doc, getDoc } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { USAR_API } from '../api/config';
+import { entrar, esqueciSenha, ErroApi } from '../api';
+import { tempoReal } from '../api/tempoReal';
 import { Ionicons } from '@expo/vector-icons';
 import { CORES_SYMBIUS } from './Boasvindas';
 import { F } from '../constants/theme';
@@ -34,6 +37,21 @@ export default function Login({ navigation }: any) {
   const handleLogin = async () => {
     if (!email || !senha) { setMsgAviso('Preencha e-mail e senha!'); return; }
     setLoading(true);
+    if (USAR_API) {
+      // API nova: o servidor confere senha, e-mail confirmado, aprovação e suspensão,
+      // e devolve a mensagem pronta para mostrar (ErroApi.message).
+      try {
+        const usuario = await entrar(email.trim().toLowerCase(), senha);
+        await AsyncStorage.setItem('uid', usuario.id);
+        tempoReal.conectar();
+        navigation.reset({ index: 0, routes: [{ name: 'Index', params: { uid: usuario.id } }] });
+      } catch (err) {
+        setMsgAviso(err instanceof ErroApi ? err.message : 'Erro ao conectar. Tente novamente.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     try {
       // 1. Autenticar com Firebase Auth
       const userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), senha);
@@ -95,7 +113,8 @@ export default function Login({ navigation }: any) {
     }
     setLoadingReset(true);
     try {
-      await sendPasswordResetEmail(auth, emailReset.trim());
+      if (USAR_API) await esqueciSenha(emailReset.trim().toLowerCase());   // responde igual exista ou não o e-mail
+      else await sendPasswordResetEmail(auth, emailReset.trim());
       setMsgAviso('Email de redefinição enviado!');
       setModalReset(false);
       setEmailReset('');

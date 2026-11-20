@@ -5,6 +5,7 @@ import { criarApp } from './app.js';
 import { criarArmazenamento } from './armazenamento/index.js';
 import { criarMensageiro } from './push/mensageiro.js';
 import { criarEnviadorPush } from './push/enviar.js';
+import { criarTempoReal } from './tempo-real.js';
 
 let cfg;
 try { cfg = carregarConfig(); }
@@ -13,8 +14,9 @@ catch (e) { console.error(e.message); process.exit(1); }
 const pool = criarPool(cfg);
 const db = criarDb(pool);
 const mensageiro = criarMensageiro(cfg);
+const tempoReal = criarTempoReal({ db, cfg });
 const app = criarApp({
-  cfg, db,
+  cfg, db, tempoReal,
   enviarEmail: criarEnviadorDeEmail(cfg),
   armazenamento: criarArmazenamento(cfg),
   enviarPush: criarEnviadorPush({ db, mensageiro }),
@@ -34,8 +36,9 @@ try {
 }
 
 const servidor = app.listen(cfg.PORT, () => console.log(`API do Simbio na porta ${cfg.PORT} (${cfg.NODE_ENV})`));
+tempoReal.anexar(servidor);   // WebSocket em /tempo-real, na mesma porta
 
 // Desligamento limpo (Render/Railway mandam SIGTERM ao reiniciar)
 for (const sinal of ['SIGTERM', 'SIGINT']) {
-  process.on(sinal, () => servidor.close(() => pool.end().then(() => process.exit(0))));
+  process.on(sinal, () => { tempoReal.fechar(); servidor.close(() => pool.end().then(() => process.exit(0))); });
 }

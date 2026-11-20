@@ -1,9 +1,10 @@
-# Substitui o cron da Vercel. Todo dia chama a API, que avisa provas, eventos e lembretes.
+# Substitui o cron da Vercel. Todo dia chama a API, que avisa provas, eventos e lembretes
+# e aplica o decaimento de XP por inatividade.
 # Segredos necessários (Settings → Secrets and variables → Actions):
 #   API_URL      endereço da API, sem barra no fim (ex.: https://simbio-api.onrender.com)
 #   CRON_SECRET  o MESMO valor da variável CRON_SECRET da API
 # O GitHub pode atrasar alguns minutos, e pausa agendamentos de repositório parado por 60 dias.
-name: Lembretes diários
+name: Tarefas diárias
 on:
   schedule:
     - cron: '0 12 * * *'        # 12:00 UTC = 09:00 no Brasil
@@ -21,4 +22,4 @@ jobs:
           test -n "$API_URL" && test -n "$CRON_SECRET" || { echo "Faltam os segredos API_URL e CRON_SECRET"; exit 1; }
           # a API gratuita dorme: a 1ª chamada pode levar ~1 min, por isso o prazo longo e as tentativas
           curl --fail --silent --show-error --max-time 180 --retry 3 --retry-delay 20 --retry-all-errors \
-            -X POST "$API_URL/tarefas/lembretes-diarios" -H "x-cron-secret: $CRON_SECRET"
+            -X POST "$API_URL/tarefas/diarias" -H "x-cron-secret: $CRON_SECRET"

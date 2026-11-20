@@ -10,6 +10,8 @@ import { criarDb } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { criarArmazenamentoEmDisco } from '../src/armazenamento/disco.js';
 import { criarEnviadorPush } from '../src/push/enviar.js';
+import { criarTempoReal } from '../src/tempo-real.js';
+import WebSocket from 'ws';
 
 const MIGRACOES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'banco', 'migrations');
 
@@ -36,7 +38,8 @@ function criarPoolFalso(pg) {
 }
 
 export async function criarAmbiente({ limites } = {}) {
-  const pg = await PGlite.create({ extensions: { citext, pgcrypto } });
+  // DATE como texto, igual ao servidor real (db.js)
+  const pg = await PGlite.create({ extensions: { citext, pgcrypto }, parsers: { 1082: (v) => v } });
   for (const nome of fs.readdirSync(MIGRACOES).filter(n => n.endsWith('.sql')).sort()) {
     await pg.exec(fs.readFileSync(path.join(MIGRACOES, nome), 'utf8'));
   }
@@ -66,11 +69,12 @@ export async function criarAmbiente({ limites } = {}) {
     async enviar(tokens, msg) { envios.push({ tokens, msg }); return responder(tokens, msg); },
   };
   const enviarPush = criarEnviadorPush({ db, mensageiro });
+  const tempoReal = criarTempoReal({ db, cfg });
 
   const emails = [];
   const enviarEmail = async (m) => { emails.push(m); };
   const app = criarApp({
-    cfg, db, enviarEmail, armazenamento, enviarPush,
+    cfg, db, enviarEmail, armazenamento, enviarPush, tempoReal,
     limites: limites ?? {
       global: { windowMs: 60_000, max: 10_000 },
       auth: { windowMs: 60_000, max: 10_000 },
@@ -80,6 +84,29 @@ export async function criarAmbiente({ limites } = {}) {
   });
   const servidor = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${servidor.address().port}`;
+  tempoReal.anexar(servidor);
+
+  // abre um WebSocket já autenticado; guarda os eventos recebidos em `eventos`
+  async function conectarTempoReal(token) {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/tempo-real');
+    const eventos = [];
+    await new Promise((ok, falha) => {
+      ws.on('open', () => ws.send(JSON.stringify({ tipo: 'auth', token })));
+      ws.on('message', (b) => { const e = JSON.parse(b.toString()); if (e.tipo === 'pronto') ok(); else eventos.push(e); });
+      ws.on('close', (codigo) => falha(new Error('fechou: ' + codigo)));
+      ws.on('error', falha);
+    });
+    const esperar = async (filtro, ms = 2000) => {
+      const fim = Date.now() + ms;
+      while (Date.now() < fim) {
+        const achado = eventos.find(filtro);
+        if (achado) return achado;
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return null;
+    };
+    return { ws, eventos, esperar, fechar: () => ws.close() };
+  }
 
   // chamada HTTP simples
   async function http(metodo, rota, { corpo, token, cookie, cabecalhos = {}, form, bytes } = {}) {
@@ -111,9 +138,10 @@ export async function criarAmbiente({ limites } = {}) {
   };
 
   return {
-    pg, cfg, http, emails, comoDono, tokenDoEmail, armazenamento, dirArquivos, enviarPush, envios,
+    pg, db, cfg, http, emails, comoDono, tokenDoEmail, armazenamento, dirArquivos, enviarPush, envios, tempoReal, conectarTempoReal, base,
     responderPush: (fn) => { responder = fn; },
     fechar: async () => {
+      tempoReal.fechar();
       await new Promise(r => servidor.close(r));
       await pg.close();
       fs.rmSync(dirArquivos, { recursive: true, force: true });

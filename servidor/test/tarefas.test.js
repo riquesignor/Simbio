@@ -8,7 +8,7 @@ before(async () => { amb = await criarAmbiente(); });
 after(async () => { await amb.fechar(); });
 beforeEach(() => { amb.envios.length = 0; });
 
-const rota = '/tarefas/lembretes-diarios';
+const rota = '/tarefas/diarias';
 const executar = (segredo) => amb.http('POST', rota, { cabecalhos: segredo ? { 'x-cron-secret': segredo } : {} });
 
 // "hoje" no Brasil + N dias, calculado no próprio banco (igual à tarefa)
@@ -26,7 +26,8 @@ describe('Proteção da rota de tarefas', () => {
   it('aceita o segredo certo', async () => {
     const r = await executar(amb.cfg.CRON_SECRET);
     assert.equal(r.status, 200);
-    assert.deepEqual(Object.keys(r.json).sort(), ['enviados', 'eventos', 'falhas', 'lembretes']);
+    assert.deepEqual(Object.keys(r.json).sort(), ['decaimento', 'lembretes']);
+    assert.deepEqual(Object.keys(r.json.lembretes).sort(), ['enviados', 'eventos', 'falhas', 'lembretes']);
   });
 });
 
@@ -76,7 +77,7 @@ describe('Lembretes diários', () => {
     amb.responderPush((tokens) => { if (tokens[0].startsWith('fcm-ana-')) throw new Error('FCM fora do ar'); return tokens.map(() => ({ ok: true })); });
     const r = await executar(amb.cfg.CRON_SECRET);
     assert.equal(r.status, 200);
-    assert.ok(r.json.falhas >= 1, 'a falha da Ana precisa ser contada');
+    assert.ok(r.json.lembretes.falhas >= 1, 'a falha da Ana precisa ser contada');
     const doBeto = amb.envios.filter(e => e.tokens[0].startsWith('fcm-beto-')).map(e => e.msg.titulo);
     assert.ok(doBeto.includes('Aviso do 3º ano'), 'o Beto ainda foi avisado, apesar do erro com a Ana');
   });

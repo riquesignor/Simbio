@@ -20,6 +20,12 @@ export async function criarAlunoAtivo(amb, extra = {}) {
   return { ...dados, id: l.json.usuario.id, token: l.json.accessToken };
 }
 
+// Muda o tipo de alguém direto no banco (como faria um administrador) e entra de novo
+export async function tornar(amb, pessoa, tipo) {
+  await amb.comoDono(pg => pg.query(`UPDATE usuarios SET tipo = $2 WHERE id = $1`, [pessoa.id, tipo]));
+  return pessoa;
+}
+
 // Imagens/arquivos mínimos, com os bytes iniciais certos de cada formato
 export const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');

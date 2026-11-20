@@ -7,6 +7,9 @@ import {
 import { doc, setDoc } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { removerTokenFcm } from './pushNotificationsService';
+import { USAR_API } from '../api/config';
+import { sair as sairDaApi } from '../api/auth';
+import { tempoReal } from '../api/tempoReal';
 
 export const cadastrarNoSymbius = async (
   email: string, 
@@ -70,5 +73,10 @@ export const cadastrarNoSymbius = async (
 export const sairDaConta = async (uid?: string | null) => {
   if (uid) await removerTokenFcm(uid);
   await AsyncStorage.removeItem('uid');
+  if (USAR_API) {
+    tempoReal.desconectar();
+    await sairDaApi();          // encerra a sessão no servidor e apaga o refresh token do aparelho
+    return;
+  }
   await signOut(auth).catch(() => {});
 };

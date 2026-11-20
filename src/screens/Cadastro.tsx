@@ -12,6 +12,8 @@ import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from '
 import { doc, setDoc } from 'firebase/firestore';
 import { CORES_SYMBIUS } from './Boasvindas';
 import { notificarAdmins } from '../services/pushNotificationsService';
+import { USAR_API } from '../api/config';
+import { cadastrar, ErroApi } from '../api';
 import { F } from '../constants/theme';
 
 type Papel = 'aprender' | 'ensinar';
@@ -99,6 +101,33 @@ export default function Cadastro({ navigation, route }: any) {
       const curso = partes[0].charAt(0).toUpperCase() + partes[0].slice(1).toLowerCase();
       const letra = partes[1] || '';
       turmaFormatada = `${numeroSerie} - ${curso} - ${letra}`;
+    }
+
+    if (USAR_API) {
+      // API nova: tipo e status quem decide é o servidor (pelo domínio do e-mail);
+      // ele mesmo manda o link de confirmação. Senha: mínimo 8 caracteres.
+      try {
+        const aluno = perfilTipo === 'Aluno';
+        const partes = indicacao.split(' ');
+        await cadastrar({
+          nome: nome.trim(),
+          email: email.trim().toLowerCase(),
+          senha,
+          ra: aluno ? ra.trim() : undefined,
+          serie: aluno ? serie.replace(/\D/g, '') : undefined,                 // '1º ANO' → '1'
+          curso: aluno ? partes[0].charAt(0) + partes[0].slice(1).toLowerCase() : undefined,
+          sala: aluno ? partes[1] : undefined,
+          papel: papel === 'ensinar' ? 'ensinar' : 'aprender',
+          aceiteTermos: true,
+        });
+        setLoading(false);
+        setPopupOk(true);
+        setTimeout(() => { setPopupOk(false); navigation.navigate('Login'); }, 1800);
+      } catch (err) {
+        setLoading(false);
+        setToastMsg(err instanceof ErroApi ? err.message : 'Erro ao cadastrar. Tente novamente.');
+      }
+      return;
     }
 
     try {

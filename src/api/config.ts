@@ -10,3 +10,8 @@ export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:300
 // No navegador o refresh token vai num cookie que o JavaScript não lê.
 // No celular ele é guardado no cofre do aparelho (expo-secure-store).
 export const CLIENTE: 'web' | 'mobile' = Platform.OS === 'web' ? 'web' : 'mobile';
+
+// Chave da migração. Desligada (padrão): o app continua todo no Firebase, como antes.
+// Ligada (EXPO_PUBLIC_USAR_API=true): login, cadastro, sessão e push do aparelho vão pela API.
+// Ligue quando as telas já estiverem trocadas (README: "Migração das telas").
+export const USAR_API = process.env.EXPO_PUBLIC_USAR_API === 'true';

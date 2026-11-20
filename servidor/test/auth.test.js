@@ -272,7 +272,7 @@ describe('Cabeçalhos e limites', () => {
   });
 
   it('JSON gigante é recusado (413) e rota inexistente dá 404', async () => {
-    const grande = await amb.http('POST', '/auth/login', { corpo: { email: 'a@escolas.anchieta.br', senha: 'x'.repeat(30_000) } });
+    const grande = await amb.http('POST', '/auth/login', { corpo: { email: 'a@escolas.anchieta.br', senha: 'x'.repeat(150_000) } });
     assert.equal(grande.status, 413);
     assert.equal((await amb.http('GET', '/nao-existe')).status, 404);
   });

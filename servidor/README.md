@@ -28,7 +28,8 @@ Sobem um PostgreSQL embutido, aplicam as migrações reais de `../banco/migratio
 rodam a API e tentam "atacar" as regras: virar admin no cadastro, senha errada, bloqueio
 por tentativas, reuso de refresh token roubado, token de e-mail usado duas vezes, XSS
 na página de confirmação, CORS, JSON gigante, executável disfarçado de imagem, ver arquivo
-ou conversa de outra pessoa, push para quem desligou a categoria. **52 testes.**
+ou conversa de outra pessoa, push para quem desligou a categoria, intruso no chat, nota fora da regra
+das estrelas, XP em dobro, aluno no painel de admin. **96 testes.**
 
 ## Rotas
 
@@ -48,7 +49,34 @@ ou conversa de outra pessoa, push para quem desligou a categoria. **52 testes.**
 | `POST /arquivos` | Envia arquivo (corpo = os bytes). Confere o tipo real; imagem até 5 MB, outros até 25 MB | sim |
 | `GET /arquivos/:id` | Baixa, só se a pessoa pode ver (dono, foto de perfil, conversa, resumo, post) | sim |
 | `PUT /eu/foto` | Define ou remove a foto de perfil | sim |
-| `POST /tarefas/lembretes-diarios` | Avisa provas, eventos e lembretes (3 dias, 1 dia, no dia). Header `X-Cron-Secret` | segredo |
+| `GET /materias` · `GET /usuarios/:id` | Lista de matérias · perfil de alguém (respeita a visibilidade) | sim |
+| `PATCH /eu` · `PUT /eu/materias` · `GET/PATCH /eu/preferencias` | Editar perfil, matérias (ensina/aprende), preferências de aviso | sim |
+| `POST/DELETE /eu/presenca` | Online/offline (o WebSocket já faz isso sozinho) | sim |
+| `POST /eu/checkin` · `GET /eu/xp` | Check-in diário (10 XP + 10 Sementes, sequência) · XP, nível e histórico | sim |
+| `GET /loja` · `POST /loja/:id/comprar` · `PUT /eu/equipados` | Loja de cosméticos (402 sem saldo, 403 nível baixo) | sim |
+| `GET /ranking` | Ranking por XP (`?pagina&serie`), sem perfis privados, com a minha posição | sim |
+| `GET/POST /resumos` · `GET/PATCH/DELETE /resumos/:id` | Resumos (privado só o autor vê) | sim |
+| `PUT /resumos/:id/reacao` · `PUT /resumos/:id/avaliacao` | Curtir/descurtir · nota 1 a 5 (autor não se avalia) | sim |
+| `GET/POST /resumos/:id/comentarios` · `PATCH/DELETE /comentarios/:id` | Comentários (push para o autor) | sim |
+| `GET/POST/PATCH/DELETE /agenda/eventos` | Eventos da escola por série (criar/editar: Administrador; push para a série) | sim |
+| `GET/POST/PATCH/DELETE /agenda/lembretes` | Lembretes pessoais (só o dono) | sim |
+| `GET /eu/notificacoes-vistas` · `PUT /eu/notificacoes-vistas/:chave` | Avisos dispensados | sim |
+| `GET/POST /posts` · `PATCH/DELETE /posts/:id` · `POST /posts/lote` · `POST /posts/:id/visualizacao` | Mural (publicar: Administrador ou Gremista; push para todos) | sim |
+| `GET /elos/descobrir` | Quem ensina as matérias (tira pendentes, elos e recusas de 15 dias) | sim |
+| `GET/POST /elos/solicitacoes` · `POST /elos/solicitacoes/:id/responder` | Pedir elo e responder (recusar fecha todos os pedidos da pessoa) | sim |
+| `GET /elos` · `POST /elos/:id/finalizar` | Meus elos · finalizar (só o aluno; regra das estrelas; XP dos dois; 3 por dia) | sim |
+| `GET /conversas` · `POST /conversas/diretas` · `GET /conversas/:id` | Lista com não lidas e prévia · abrir conversa (precisa de elo) · detalhes e membros | sim |
+| `GET/POST /conversas/:id/mensagens` | Mensagens (texto, imagem, vídeo, documento, resposta). Push agrupado | sim |
+| `POST /conversas/:id/lida` · `/limpar` · `DELETE /conversas/:id` · `PUT /conversas/:id/silenciar` | Lida (✓✓) · limpar só para mim · ocultar · silenciar | sim |
+| `PATCH/DELETE /mensagens/:id` · `PUT/DELETE /mensagens/:id/favorita` · `GET /eu/favoritas` · `POST /mensagens/:id/denunciar` | Editar · apagar (`?para=mim\|todos`, todos até 30 min) · favoritas · denúncia | sim |
+| `POST /grupos` · `PATCH /grupos/:id` · `POST /grupos/:id/convites` | Grupos de até 8 pessoas | sim |
+| `GET /eu/convites` · `POST /convites/:id/responder` · `POST /grupos/:id/sair` | Convites e sair (o último admin passa o cargo) | sim |
+| `POST /grupos/:id/membros/:uid/remover` · `/promover` · `DELETE /grupos/:id/banidos/:uid` | Remover/banir, promover, desbanir (admin do grupo) | sim |
+| `GET /admin/usuarios` · `PATCH /admin/usuarios/:id` | Buscar, aprovar funcionário (com tipo), suspender (derruba sessões) | Administrador |
+| `GET /admin/denuncias` · `PATCH /admin/denuncias/:id` · `GET /admin/numeros` | Denúncias (com cópia da mensagem) e números do app | Administrador |
+| `GET /eu/dados` · `DELETE /eu` | Exportar meus dados · excluir conta (pede a senha; anonimiza e apaga arquivos) | sim |
+| `POST /tarefas/diarias` | Lembretes (3 dias, 1 dia, no dia) + perda de XP por inatividade. Header `X-Cron-Secret` | segredo |
+| `WS /tempo-real` | Tempo real: 1ª mensagem `{"tipo":"auth","token":"<accessToken>"}`. Eventos: `mensagem`, `mensagem_editada`, `mensagem_apagada`, `lida`, `digitando`, `conversas`, `elo_finalizado` | token |
 
 O app manda `Authorization: Bearer <accessToken>` (vale 15 minutos) e renova com `/auth/refresh`.
 
@@ -105,10 +133,8 @@ Para a demonstração, abra `/saude` uns minutos antes.
 
 ## Ainda não feito (próximos passos)
 
-- Perfil (editar, matérias, visibilidade). A foto e o upload já existem.
-- Driver de armazenamento em nuvem (S3 ou compatível), no lugar do disco.
-- Gamificação (check-in, finalizar elo, loja) usando `registrar_movimento` do banco.
-- Ranking, resumos, agenda, posts, elos e chat (WebSocket). O envio de push existe, falta chamá-lo.
-- Rotas de administrador (aprovar funcionário, suspender, promover).
-- Exportar e excluir os dados de uma pessoa (LGPD): hoje a exclusão funciona no banco,
-  mas quem tem XP é **anonimizada**, não apagada.
+- Driver de armazenamento em nuvem (S3 ou compatível) no lugar do disco. **Importante no Render grátis:**
+  o disco é apagado a cada deploy/reinício, então fotos enviadas somem até existir esse driver.
+- Trocar as telas do app (guia no README da raiz).
+- Medalhas: a tabela existe e o perfil já mostra; falta a regra de quando cada uma é dada.
+- Aviso de `sslmode`: na `DATABASE_URL`, troque `sslmode=require` por `sslmode=verify-full` (mesma segurança, some o aviso).
