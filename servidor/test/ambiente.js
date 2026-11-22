@@ -37,7 +37,7 @@ function criarPoolFalso(pg) {
   };
 }
 
-export async function criarAmbiente({ limites } = {}) {
+export async function criarAmbiente({ limites, falharEmail = false } = {}) {
   // DATE como texto, igual ao servidor real (db.js)
   const pg = await PGlite.create({ extensions: { citext, pgcrypto }, parsers: { 1082: (v) => v } });
   for (const nome of fs.readdirSync(MIGRACOES).filter(n => n.endsWith('.sql')).sort()) {
@@ -72,7 +72,7 @@ export async function criarAmbiente({ limites } = {}) {
   const tempoReal = criarTempoReal({ db, cfg });
 
   const emails = [];
-  const enviarEmail = async (m) => { emails.push(m); };
+  const enviarEmail = async (m) => { if (falharEmail) throw new Error('SMTP fora do ar (teste)'); emails.push(m); };
   const app = criarApp({
     cfg, db, enviarEmail, armazenamento, enviarPush, tempoReal,
     limites: limites ?? {

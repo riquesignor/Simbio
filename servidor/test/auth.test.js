@@ -293,3 +293,16 @@ describe('Reenviar confirmação', () => {
     assert.equal((await amb.http('POST', '/auth/verificar-email', { corpo: { token: novo } })).status, 200);
   });
 });
+
+describe('Cadastro com o e-mail fora do ar', () => {
+  it('a conta é criada, responde 201 avisando, e o reenvio funciona depois', async () => {
+    const quebrado = await criarAmbiente({ falharEmail: true });
+    try {
+      const email = `semmail.${Date.now()}@escolas.anchieta.br`;
+      const r = await quebrado.http('POST', '/auth/cadastro', { corpo: { nome: 'Sem Email', email, senha: 'senha-boa-123', ra: `SM${Date.now()}`.slice(0, 20), aceiteTermos: true } });
+      assert.equal(r.status, 201, r.texto);
+      assert.equal(r.json.emailEnviado, false);
+      assert.equal((await quebrado.http('POST', '/auth/reenviar-confirmacao', { corpo: { email } })).status, 202);
+    } finally { await quebrado.fechar(); }
+  });
+});

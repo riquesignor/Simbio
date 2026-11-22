@@ -5,7 +5,7 @@ import {
   Platform, ActivityIndicator, Modal
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { entrar, esqueciSenha, ErroApi } from '../api';
+import { entrar, esqueciSenha, reenviarConfirmacao, ErroApi } from '../api';
 import { tempoReal } from '../api/tempoReal';
 import { Ionicons } from '@expo/vector-icons';
 import { CORES_SYMBIUS } from './Boasvindas';
@@ -20,6 +20,8 @@ export default function Login({ navigation }: any) {
   
   // Modal reset
   const [modalReset,    setModalReset]    = useState(false);
+  const [podeReenviar,  setPodeReenviar]  = useState(false);
+  const [reenviando,    setReenviando]    = useState(false);
   const [emailReset,    setEmailReset]    = useState('');
   const [loadingReset,  setLoadingReset]  = useState(false);
 
@@ -43,6 +45,7 @@ export default function Login({ navigation }: any) {
         navigation.reset({ index: 0, routes: [{ name: 'Index', params: { uid: usuario.id } }] });
       } catch (err) {
         setMsgAviso(err instanceof ErroApi ? err.message : 'Erro ao conectar. Tente novamente.');
+        setPodeReenviar(err instanceof ErroApi && err.codigo === 'email_nao_verificado');
       } finally {
         setLoading(false);
       }
@@ -121,6 +124,27 @@ export default function Login({ navigation }: any) {
                 <Ionicons name={secureText ? 'eye-outline' : 'eye-off-outline'} size={22} color={CORES_SYMBIUS.textoSec} />
               </TouchableOpacity>
             </View>
+
+            {/* E-MAIL AINDA NÃO CONFIRMADO: pedir outro link */}
+            {podeReenviar && (
+              <TouchableOpacity
+                disabled={reenviando}
+                onPress={async () => {
+                  setReenviando(true);
+                  try {
+                    await reenviarConfirmacao(email.trim().toLowerCase());
+                    setMsgAviso('Enviamos um novo link. Veja sua caixa de entrada e o spam.');
+                    setPodeReenviar(false);
+                  } catch (e) {
+                    setMsgAviso(e instanceof ErroApi ? e.message : 'Não foi possível reenviar agora.');
+                  } finally { setReenviando(false); }
+                }}
+              >
+                <Text style={[styles.forgotText, { color: CORES_SYMBIUS.verdeEscuro, textAlign: 'center', fontFamily: F.bold }]}>
+                  {reenviando ? 'Enviando...' : 'Reenviar e-mail de confirmação'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {/* ESQUECEU */}
             <TouchableOpacity onPress={() => setModalReset(true)}>

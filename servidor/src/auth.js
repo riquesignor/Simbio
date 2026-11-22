@@ -200,8 +200,15 @@ export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => 
         await auditar(c, u.id, 'cadastro', req, { dominio: aluno ? 'aluno' : 'funcionario' });
         return u;
       });
-      await enviarLinkConfirmacao(usuario, token);
-      return res.status(201).json({ mensagem: 'Conta criada. Enviamos um link de confirmação para o seu e-mail.' });
+      try {
+        await enviarLinkConfirmacao(usuario, token);
+      } catch (e) {
+        // A conta já foi gravada: não devolve erro (a pessoa ficaria presa em "e-mail já cadastrado").
+        // Ela pede outro link pelo login ("Reenviar e-mail de confirmação").
+        console.error('Falha ao enviar e-mail de confirmação:', e.message);
+        return res.status(201).json({ mensagem: 'Conta criada, mas o e-mail de confirmação não saiu. Na tela de login, toque em "Reenviar e-mail de confirmação".', emailEnviado: false });
+      }
+      return res.status(201).json({ mensagem: 'Conta criada. Enviamos um link de confirmação para o seu e-mail.', emailEnviado: true });
     } catch (e) {
       if (e.code === '23505') { // violação de UNIQUE (e-mail ou RA)
         const campo = String(e.constraint ?? '').includes('ra') ? 'RA' : 'E-mail';

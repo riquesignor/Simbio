@@ -76,6 +76,10 @@ export async function restaurarSessao(): Promise<Usuario | null> {
 
 export const eu = () => requisitar<{ usuario: Usuario }>('GET', '/eu').then(r => { sessao.definirUsuario(r.usuario.id); return r.usuario; });
 
+// Perdeu o link de confirmação (ou não chegou): manda outro. Resposta igual exista ou não a conta.
+export const reenviarConfirmacao = (email: string) =>
+  requisitar<{ mensagem: string }>('POST', '/auth/reenviar-confirmacao', { corpo: { email }, semLogin: true });
+
 export const esqueciSenha = (email: string) =>
   requisitar<{ mensagem: string }>('POST', '/auth/esqueci-senha', { corpo: { email }, semLogin: true });
 
