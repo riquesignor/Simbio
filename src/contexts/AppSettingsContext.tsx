@@ -1,12 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { AppState, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db, auth } from '../config/firebaseConfig';
+import { eu, editarPerfil, salvarPreferencias, avisarOnline, avisarOffline, tempoReal } from '../api';
+import { sessao } from '../api/sessao';
 import { CORES as CORES_LIGHT, CORES_DARK, Tema } from '../constants/theme';
 import { reiniciarApp } from '../utils/reiniciarApp';
 import { executarTransicaoTema } from '../components/TransicaoTema';
-import { aplicarDecaimentoInatividade } from '../services/gamificationService';
 
 
 type Cores = Tema;
@@ -86,20 +85,27 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   // ── Online/Offline via AppState (backup global, complementa o NotificacaoProvider) ──
   useEffect(() => {
-    const handler = AppState.addEventListener('change', async (nextState) => {
-      try {
-        const uid = auth.currentUser?.uid || (await AsyncStorage.getItem('uid'));
-        if (!uid) return;
-        const userRef = doc(db, 'usuarios', uid);
-        if (nextState === 'active') {
-          setDoc(userRef, { online: true }, { merge: true }).catch(() => {});
-        } else {
-          setDoc(userRef, { online: false, ultimo_acesso: serverTimestamp() }, { merge: true }).catch(() => {});
-        }
-      } catch {}
+    const handler = AppState.addEventListener('change', (nextState) => {
+      if (!sessao.acesso()) return;
+      if (nextState === 'active') avisarOnline().catch(() => {});
+      else avisarOffline().catch(() => {});
     });
     return () => handler.remove();
   }, []);
+
+  // Ao entrar (o tempo real conecta), puxa privacidade do servidor e envia as preferências deste aparelho
+  useEffect(() => tempoReal.ouvir(ev => {
+    if (ev.tipo !== 'pronto') return;
+    recarregarDoServidor();
+    AsyncStorage.multiGet(['cfg_notifGeral', 'cfg_notifAvisos', 'cfg_notifEventos', 'cfg_notifMatch', 'cfg_notifMensagens', 'cfg_notifDiario'])
+      .then(pares => {
+        const m: Record<string, string | null> = Object.fromEntries(pares);
+        sincronizarPrefsNotif({
+          geral: m.cfg_notifGeral !== '0', avisos: m.cfg_notifAvisos !== '0', eventos: m.cfg_notifEventos !== '0',
+          match: m.cfg_notifMatch !== '0', mensagens: m.cfg_notifMensagens !== '0', diario: m.cfg_notifDiario !== '0',
+        });
+      }).catch(() => {});
+  }), []);
 
   const carregarLocal = async () => {
     try {
@@ -123,31 +129,8 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (map.cfg_vibracao      !== null) setVibracaoState(map.cfg_vibracao !== '0');
       if (map.cfg_serieFiltro   !== null) setSerieFiltroState(map.cfg_serieFiltro || 'Não definir');
 
-      // Tenta sincronizar com Firebase se já tiver login
-      const uid = await AsyncStorage.getItem('uid');
-      if (uid) {
-        await recarregarDoFirebase(uid);
-        aplicarDecaimentoInatividade(uid).then((resultado) => {
-          if (resultado.aplicado) {
-            Alert.alert(
-              'Você ficou um tempo fora 😔',
-              `Ficou ${resultado.diasInativo} dias sem acessar o Symbius e perdeu ${resultado.xpPerdido} XP por inatividade. Volte a praticar pra recuperar o ritmo!`
-            );
-          }
-        }).catch(() => {});
-        sincronizarPrefsNotif(uid, {
-          geral:     map.cfg_notifGeral     !== '0',
-          avisos:    map.cfg_notifAvisos    !== '0',
-          eventos:   map.cfg_notifEventos   !== '0',
-          match:     map.cfg_notifMatch     !== '0',
-          mensagens: map.cfg_notifMensagens !== '0',
-          diario:    map.cfg_notifDiario    !== '0',
-        });
-        // Marca online assim que o Firebase confirmar que está acessível
-        // (aqui Auth já está pronto pois recarregarDoFirebase fez um getDoc com sucesso)
-        setDoc(doc(db, 'usuarios', uid), { online: true }, { merge: true })
-          .catch(() => {}); // falha silenciosa – NotificacaoProvider vai tentar novamente
-      }
+      // Já logado (sessão restaurada): puxa do servidor
+      if (sessao.acesso()) recarregarDoServidor();
     } catch (e) {
       console.error('Erro carregar configs:', e);
     } finally {
@@ -155,27 +138,22 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const recarregarDoFirebase = async (uid: string) => {
+  const recarregarDoServidor = async () => {
     try {
-      const snap = await getDoc(doc(db, 'usuarios', uid));
-      if (snap.exists()) {
-        const d = snap.data();
-        setVisibilidadeState(d.visibilidade || 'Público');
-        setStatusOnlineState(d.statusOnline !== false);
-      }
+      const u = await eu();
+      setVisibilidadeState(u.visibilidade || 'Público');
+      setStatusOnlineState(u.mostrarStatusOnline !== false);
     } catch (e) {
-      console.error('Erro Firebase configs:', e);
+      console.log('Erro ao carregar configurações do servidor:', e);
     }
   };
 
-  // O backend (api/enviar-push) lê notif_prefs pra decidir se manda o push —
-  // sem isso, desligar uma categoria aqui só afetaria o banner in-app.
-  const sincronizarPrefsNotif = (uid: string, prefs: Record<string, boolean>) => {
-    setDoc(doc(db, 'usuarios', uid), { notif_prefs: prefs }, { merge: true }).catch(() => {});
+  // O servidor usa estas preferências para decidir se manda cada push
+  const sincronizarPrefsNotif = (prefs: Record<string, boolean>) => {
+    if (sessao.acesso()) salvarPreferencias(prefs).catch(() => {});
   };
   const salvarPrefNotif = async (campo: string, valor: boolean) => {
-    const uid = auth.currentUser?.uid || (await AsyncStorage.getItem('uid'));
-    if (uid) setDoc(doc(db, 'usuarios', uid), { notif_prefs: { [campo]: valor } }, { merge: true }).catch(() => {});
+    if (sessao.acesso()) salvarPreferencias({ [campo]: valor }).catch(() => {});
   };
 
   // ── Helpers de salvar ──
@@ -190,8 +168,8 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const salvarFirestore = async (campo: string, valor: any) => {
     try {
-      const uid = auth.currentUser?.uid || (await AsyncStorage.getItem('uid'));
-      if (uid) await updateDoc(doc(db, 'usuarios', uid), { [campo]: valor });
+      if (campo === 'visibilidade') await editarPerfil({ visibilidade: valor });
+      else if (campo === 'statusOnline') await editarPerfil({ mostrarStatusOnline: valor });
     } catch (e) { console.error(e); }
   };
 
@@ -268,7 +246,7 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
     visibilidade, statusOnline, serieFiltro,
     setVisibilidade, setStatusOnline, setSerieFiltro,
     cores, fonteScale, carregando,
-    recarregarDoFirebase,
+    recarregarDoFirebase: (_uid: string) => recarregarDoServidor(),   // nome antigo, mantido
   };
 
   return (

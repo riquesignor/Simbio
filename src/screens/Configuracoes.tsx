@@ -8,9 +8,9 @@ import { voltar, HIT_VOLTAR } from '../navegacao';
   import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
   import AsyncStorage from '@react-native-async-storage/async-storage';
   import { useSafeAreaInsets } from 'react-native-safe-area-context';
-  import { db } from '../config/firebaseConfig';
+  import { eu, listarLembretes, listarEventos } from '../api';
+  import { usuarioLegado } from '../api/legado';
   import { useAppSettings } from '../contexts/AppSettingsContext';
-  import { doc, getDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
   import { useNotificacao } from '../contexts/NotificacaoProvider';
 
   import { F } from '../constants/theme';
@@ -216,17 +216,14 @@ import { voltar, HIT_VOLTAR } from '../navegacao';
           hoje.setHours(0, 0, 0, 0);
           const itens: any[] = [];
 
-          const raLimpo = userData?.ra?.replace(/[\/\\]/g, '');
-          const raValido = raLimpo && raLimpo !== 'N/A' && raLimpo.length > 0;
-          const userIdentifier = raValido ? raLimpo : uid;
           try {
-            const snapL = await getDocs(collection(db, 'lembretes', userIdentifier, 'lembretes'));
-            snapL.forEach(d => itens.push({ id: d.id, fonte: 'lembrete', tipo: 'lembrete', ...d.data() }));
+            (await listarLembretes()).forEach(l => itens.push({ ...l, fonte: 'lembrete', tipo: 'lembrete' }));
           } catch (e) {}
 
           try {
-            const snapE = await getDocs(collection(db, 'eventos_admin', 'tipos', 'provas'));
-            snapE.forEach((d: any) => itens.push({ id: d.id, fonte: 'admin', tipo: 'Prova', ...d.data() }));
+            // provas da série da pessoa (o servidor filtra)
+            (await listarEventos()).filter(e => e.tipo === 'Prova')
+              .forEach(e => itens.push({ ...e, fonte: 'admin', tipo: 'Prova' }));
           } catch (e) {}
 
           const notifs: any[] = [];
@@ -262,10 +259,7 @@ import { voltar, HIT_VOLTAR } from '../navegacao';
     const carregar = async () => {
     try {
       if (uid) {
-        const snap = await getDoc(doc(db, 'usuarios', uid));
-        if (snap.exists()) {
-          setUserData(snap.data());
-        }
+        setUserData(usuarioLegado(await eu()));
       }
     } catch (e) { console.error(e); }
     finally { setCarregando(false); }
@@ -281,9 +275,8 @@ import { voltar, HIT_VOLTAR } from '../navegacao';
     // ════ SALVAR FIRESTORE ════
     const salvarFirestore = async (campo: string, valor: any) => {
       if (!uid) return;
-      try {
-        await updateDoc(doc(db, 'usuarios', uid), { [campo]: valor });
-      } catch (e) { console.error(e); }
+      // (sem uso: visibilidade e status online são salvos pelo AppSettingsContext)
+      void campo; void valor;
     };
 
     // ════ HANDLERS — TOGGLES ════
