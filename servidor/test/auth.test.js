@@ -277,3 +277,19 @@ describe('Cabeçalhos e limites', () => {
     assert.equal((await amb.http('GET', '/nao-existe')).status, 404);
   });
 });
+
+describe('Reenviar confirmação', () => {
+  it('manda link novo, invalida o antigo e não revela quem tem conta', async () => {
+    const email = `reenvio.${Date.now()}@escolas.anchieta.br`;
+    await amb.http('POST', '/auth/cadastro', { corpo: { nome: 'Reenvio Teste', email, senha: 'senha-boa-123', ra: `RE${Date.now()}`.slice(0, 20), aceiteTermos: true } });
+    const antigo = amb.tokenDoEmail(email);
+    const r = await amb.http('POST', '/auth/reenviar-confirmacao', { corpo: { email } });
+    const r2 = await amb.http('POST', '/auth/reenviar-confirmacao', { corpo: { email: 'ninguem@escolas.anchieta.br' } });
+    assert.equal(r.status, 202);
+    assert.deepEqual(r.json, r2.json, 'mesma resposta');
+    const novo = amb.tokenDoEmail(email);
+    assert.notEqual(novo, antigo);
+    assert.equal((await amb.http('POST', '/auth/verificar-email', { corpo: { token: antigo } })).status, 400);
+    assert.equal((await amb.http('POST', '/auth/verificar-email', { corpo: { token: novo } })).status, 200);
+  });
+});

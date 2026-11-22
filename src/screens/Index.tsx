@@ -8,7 +8,7 @@ import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  eu, meuXp, fazerCheckin, listarElos, listarConversas, listarPosts, postsEmLote, marcarPostLido,
+  eu, meuXp, verPerfil, fazerCheckin, listarElos, listarConversas, listarPosts, postsEmLote, marcarPostLido,
   listarEventos, listarLembretes, tempoReal,
 } from '../api';
 import { usuarioLegado, postLegado } from '../api/legado';
@@ -150,7 +150,12 @@ export default function Index({ navigation, route }: any) {
           porPessoa.set(e.outro.id, { id: e.id, _ts: ts, conversaId: e.conversaId, outro: usuarioLegado(e.outro) });
         }
       }
-      setVinculos([...porPessoa.values()].sort((a, b) => b._ts - a._ts));
+      const lista = [...porPessoa.values()].sort((a, b) => b._ts - a._ts);
+      // matérias de quem aparece no cartão (os 3 mais recentes)
+      await Promise.all(lista.slice(0, 3).map(async v => {
+        try { v.outro = usuarioLegado(await verPerfil(v.outro.uid)); } catch {}
+      }));
+      setVinculos(lista);
     } catch {}
   }, []);
   useEffect(() => {
@@ -184,8 +189,8 @@ export default function Index({ navigation, route }: any) {
     try {
       const uidAtual = await resolverUid();
       if (!uidAtual) { setLoading(false); return; }
-      const [u, x] = await Promise.all([eu(), meuXp()]);
-      setUserData({ ...usuarioLegado(u), ultimo_checkin_dia: x.checkinFeitoHoje ? diaEscolar() : null });
+      const [u, x, publico] = await Promise.all([eu(), meuXp(), verPerfil(uidAtual).catch(() => null)]);
+      setUserData({ ...usuarioLegado({ ...(publico ?? {}), ...u }), ultimo_checkin_dia: x.checkinFeitoHoje ? diaEscolar() : null });
     } catch (e) {
       console.log('Erro ao carregar Home:', e);
     } finally {

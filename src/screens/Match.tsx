@@ -225,7 +225,8 @@ export default function Match({ navigation, route }: any) {
       setRelacoes(mapa);
       setSolicitacoesBrutas(sols.recebidas.map(sol => ({
         id: sol.id, deUid: sol.pessoa.id, materia: sol.materia,
-        criadoEm: carimbo(sol.criadaEm), remetente: usuarioLegado(sol.pessoa),
+        criadoEm: carimbo(sol.criadaEm),
+        remetente: { ...usuarioLegado(sol.pessoa), turma: sol.materia ? `Quer ajuda em ${sol.materia}` : '' },
       })));
       setRespondidas(new Set());
       setRelacoesCarregadas(true);
@@ -608,7 +609,8 @@ export default function Match({ navigation, route }: any) {
     const quemEnviou = conversa?.quemEnviou;
     const naoLida    = conversaNaoLida(conversa, meuUid);
     const finalizado = !!conversa?.matchFinalizado;
-    const prefixo    = quemEnviou === meuUid
+    const prefixo    = !quemEnviou ? ''              // aviso do sistema
+      : quemEnviou === meuUid
       ? 'Você: '
       : (item.outro?.nome_completo?.split(' ')[0] + ': ' || '');
     const labelMsg   = ultimaMsg

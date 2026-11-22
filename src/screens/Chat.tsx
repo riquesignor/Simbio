@@ -1236,6 +1236,13 @@ export default function Chat({ route, navigation }: any) {
           const borderOther = primeiraDaSeq ? { borderRadius:18, borderBottomLeftRadius:4  } : { borderRadius:18 };
           const isFav = favoritos.some((f:any) => f.id === (item.docId||item.id));
 
+          // aviso do sistema ("Vocês criaram um elo!"): texto centralizado, sem balão
+          if (item.tipo === 'sistema') return (
+            <View key={item.docId||String(index)} style={{ alignItems: 'center', marginVertical: 10 }}>
+              <Text style={{ fontSize: 12, fontFamily: F.semibold, color: CC.sepText, backgroundColor: CC.sepBg, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' }}>{item.mensagem}</Text>
+            </View>
+          );
+
           return (
             <React.Fragment key={item.docId||item.id||String(index)}>
               {mostrarSep && (

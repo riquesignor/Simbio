@@ -368,6 +368,30 @@ export function criarRotasAuth({ db, cfg, enviarEmail, limites }) {
     res.status(202).json(generica);
   });
 
+  // ── REENVIAR CONFIRMAÇÃO (perdeu o e-mail ou o link venceu) ──
+  // Mesma resposta exista ou não a conta; só reenvia para quem ainda não confirmou.
+  r.post('/reenviar-confirmacao', async (req, res) => {
+    const { dados, erro } = validar(esquemas.esqueci, req.body);
+    if (erro) return res.status(400).json(erro);
+    const token = novoToken();
+    const usuario = await db.transacao(async (c) => {
+      const u = (await c.query(
+        `SELECT id, email, nome_completo FROM usuarios
+          WHERE email = $1 AND excluido_em IS NULL AND email_verificado_em IS NULL AND status = 'pendente'`, [dados.email])).rows[0];
+      if (!u) return null;
+      await c.query(`UPDATE tokens_verificacao SET usado_em = now()
+                     WHERE usuario_id = $1 AND finalidade = 'verificar_email' AND usado_em IS NULL`, [u.id]);
+      await c.query(
+        `INSERT INTO tokens_verificacao (usuario_id, finalidade, token_hash, expira_em)
+         VALUES ($1, 'verificar_email', $2, now() + make_interval(hours => $3))`,
+        [u.id, hashToken(token), HORAS_VERIFICAR_EMAIL]);
+      await auditar(c, u.id, 'reenviar_confirmacao', req);
+      return u;
+    });
+    if (usuario) await enviarLinkConfirmacao(usuario, token).catch(e => console.error('Falha ao reenviar confirmação:', e.message));
+    res.status(202).json({ mensagem: 'Se este e-mail tiver cadastro aguardando confirmação, enviamos um novo link.' });
+  });
+
   r.get('/redefinir-senha', (req, res) => {
     res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     res.type('html').send(paginaRedefinirSenha(String(req.query.token ?? '')));
