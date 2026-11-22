@@ -65,12 +65,13 @@ export function criarRotasResumos({ db, cfg, enviarPush }) {
     const q = validar(z.object({
       materia: z.string().trim().max(60).optional(), autor: uuid.optional(),
       antes: z.string().datetime({ offset: true }).optional(), limite: limite(20, 50),
+      ordem: z.enum(['recentes', 'populares']).default('recentes'),
     }), req.query);
     const { rows } = await comoEu(req, c => c.query(
       `${SELECT_RESUMO}
         WHERE ($2::citext IS NULL OR m.nome = $2::citext) AND ($3::uuid IS NULL OR r.autor_id = $3)
           AND ($4::timestamptz IS NULL OR r.criado_em < $4)
-        ORDER BY r.criado_em DESC LIMIT $5`,
+        ORDER BY ${q.ordem === 'populares' ? 'e.curtidas DESC, ' : ''}r.criado_em DESC LIMIT $5`,
       [req.usuario.id, q.materia ?? null, q.autor ?? null, q.antes ?? null, q.limite]));
     const itens = rows.map(formatar);
     res.json({ itens, proximo: itens.length === q.limite ? itens.at(-1).criadoEm : null });

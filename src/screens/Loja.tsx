@@ -5,8 +5,8 @@ import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView, Image,
   SafeAreaView, StatusBar, ActivityIndicator, Alert, PanResponder, Animated, Dimensions,
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import { doc, getDoc } from 'firebase/firestore';
+import { eu, verPerfil, loja } from '../api';
+import { usuarioLegado } from '../api/legado';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSettings } from '../contexts/AppSettingsContext';
@@ -75,8 +75,13 @@ export default function Loja({ navigation, route }: any) {
   const carregar = useCallback(async () => {
     if (!uid) { setLoading(false); return; }
     try {
-      const snap = await getDoc(doc(db, 'usuarios', uid));
-      if (snap.exists()) setUsuario(snap.data());
+      // perfil (foto, cosméticos) + loja (saldo e o que já comprei)
+      const [conta, publico, l] = await Promise.all([eu(), verPerfil(uid), loja()]);
+      setUsuario({
+        ...usuarioLegado({ ...publico, ...conta }),
+        moedas_saldo: l.moedas,
+        itens_adquiridos: l.itens.filter(i => i.possui).map(i => i.id),
+      });
     } catch (e) { console.log('Erro ao carregar loja:', e); }
     setLoading(false);
   }, [uid]);

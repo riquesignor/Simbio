@@ -6,10 +6,8 @@ import {
   StyleSheet, Text, View, FlatList, TouchableOpacity,
   SafeAreaView, StatusBar, Image, ActivityIndicator, RefreshControl,
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import {
-  collection, query, orderBy, limit, getDocs, where, doc, getDoc,
-} from 'firebase/firestore';
+import { meuXp as buscarMeuXp, ranking as buscarRankingApi, type LinhaRanking } from '../api';
+import { urlArquivo } from '../api';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSettings } from '../contexts/AppSettingsContext';
@@ -55,41 +53,22 @@ export default function Leaderboard({ navigation, route }: any) {
   // ── Minha jornada (independente da posição no ranking) ───────────────
   useEffect(() => {
     if (!uidAtual) return;
-    getDoc(doc(db, 'usuarios', uidAtual)).then((snap) => {
-      if (snap.exists()) setMeuXp(snap.data()?.xp_total || 0);
-    }).catch(() => {});
+    buscarMeuXp().then(x => setMeuXp(x.xp)).catch(() => {});
   }, [uidAtual]);
 
-  // ── Busca do ranking ───────────────────────────────────────────────────
+  // Linha do ranking da API → campos que a tela já usa
+  const linha = (u: LinhaRanking) => ({
+    uid: u.id, posicao: u.posicao, nome_completo: u.nome, foto: urlArquivo(u.fotoId),
+    xp_total: u.xp, turma: u.serie ? `${u.serie} - ${u.sala ?? ''}` : '', cosmeticos_equipados: u.equipados,
+  });
+
+  // ── Busca do ranking (o servidor ordena, pagina e esconde perfis privados) ──
   const buscarRanking = useCallback(async () => {
     try {
-      let q;
-      if (abaAtiva === 'geral') {
-        q = query(collection(db, 'usuarios'), orderBy('xp_total', 'desc'), limit(20));
-      } else {
-        q = query(
-          collection(db, 'usuarios'),
-          where('papel_comunidade', '==', abaAtiva),
-          orderBy('xp_total', 'desc'),
-          limit(20),
-        );
-      }
-      const snap = await getDocs(q);
-      setRanking(snap.docs.map((d, i) => ({ ...(d.data() as any), uid: d.id, posicao: i + 1 })));
+      const r = await buscarRankingApi({ tamanho: 20, papel: abaAtiva === 'geral' ? undefined : abaAtiva as any });
+      setRanking(r.itens.map(linha));
     } catch (e) {
-      // Fallback sem filtro (ex: índice composto do Firestore ainda não existe)
-      try {
-        const snap = await getDocs(
-          query(collection(db, 'usuarios'), orderBy('xp_total', 'desc'), limit(20)),
-        );
-        const todos = snap.docs.map((d, i) => ({ ...(d.data() as any), uid: d.id, posicao: i + 1 }));
-        if (abaAtiva !== 'geral') {
-          const filtrado = todos.filter(u => (u.papel_comunidade || 'aprender') === abaAtiva);
-          setRanking(filtrado.map((u, i) => ({ ...u, posicao: i + 1 })));
-        } else {
-          setRanking(todos);
-        }
-      } catch (_) {}
+      console.log('Erro ao carregar ranking:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -103,10 +82,7 @@ export default function Leaderboard({ navigation, route }: any) {
 
   // Pódio: os 3 primeiros do ranking geral (independente da aba da lista)
   const buscarTop3 = useCallback(async () => {
-    try {
-      const snap = await getDocs(query(collection(db, 'usuarios'), orderBy('xp_total', 'desc'), limit(3)));
-      setTop3(snap.docs.map((d, i) => ({ ...(d.data() as any), uid: d.id, posicao: i + 1 })));
-    } catch (_) {}
+    try { setTop3((await buscarRankingApi({ tamanho: 3 })).itens.map(linha)); } catch (_) {}
   }, []);
 
   useEffect(() => { buscarTop3(); }, []);

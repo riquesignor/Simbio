@@ -1,15 +1,15 @@
-import { db } from '../config/firebaseConfig';
 import {
-  collection, query, orderBy, limit, getDocs, onSnapshot, addDoc,
-  doc, setDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove, increment, serverTimestamp,
-  runTransaction,
-} from 'firebase/firestore';
-import { gerarIdLegivel } from '../utils/firestoreIds';
+  listarResumos, criarResumo as criarResumoApi, editarResumo as editarResumoApi, apagarResumo as apagarResumoApi,
+  reagirResumo as reagirApi, listarComentarios, comentar, editarComentario as editarComentarioApi,
+  apagarComentario as apagarComentarioApi, enviarBase64, urlArquivo, type Resumo as ResumoApi, type Comentario as ComentarioApi,
+} from '../api';
+import { sessao } from '../api/sessao';
+import { carimbo } from '../utils/conversas';
 
 // ══════════════════════════════════════════════════════════════════════
-// Feed de Resumos — feature nova (tela "Symbius" não tinha equivalente real
-// no back-end; a rota 'Resumos' só existia quebrada no Index legado).
-// Collection própria no Firestore: `resumos`.
+// Feed de Resumos — agora pela API. As funções mantêm os nomes e o formato
+// que a tela FeedResumos já usava (curtidas como lista, criadoEm com .toDate()).
+// Privado, permissões e contadores quem garante é o servidor.
 // ══════════════════════════════════════════════════════════════════════
 
 export interface Resumo {
@@ -20,54 +20,62 @@ export interface Resumo {
   materia: string;
   titulo: string;
   corpo: string;
-  curtidas: string[];       // uids de quem curtiu
+  curtidas: string[];       // só serve para saber se EU curti (o total está em curtidasCount)
   curtidasCount: number;
-  descurtidas?: string[];   // uids de quem marcou "não curti"
+  descurtidas?: string[];
   descurtidasCount?: number;
   comentariosCount?: number;
-  // Anexo opcional (PDF/DOCX em base64 — mesmos campos já usados no Firestore)
   arquivoNome?: string;
-  arquivoBase64?: string;
+  arquivoBase64?: string;   // agora é a URL do anexo (abrirArquivoBase64 entende as duas coisas)
   arquivoTipo?: string;
   arquivoTamanho?: number;
-  criadoEm: any;            // Firestore Timestamp
-  privado?: boolean;        // se true, só aparece pro próprio autor no feed
+  arquivoId?: string | null;
+  criadoEm: any;
+  privado?: boolean;
+  avaliacaoMedia?: number | null;
+  minhaNota?: number | null;
 }
 
-const COLECAO = 'resumos';
+const legado = (r: ResumoApi): Resumo => {
+  const eu = sessao.usuario() ?? '';
+  return {
+    id: r.id,
+    autorUid: r.autor.id,
+    autorNome: r.autor.nome,
+    autorFoto: urlArquivo(r.autor.fotoId),
+    materia: r.materia || 'Geral',
+    titulo: r.titulo,
+    corpo: r.corpo,
+    curtidas: r.minhaReacao === 'curtir' ? [eu] : [],
+    curtidasCount: r.curtidas,
+    descurtidas: r.minhaReacao === 'descurtir' ? [eu] : [],
+    descurtidasCount: r.descurtidas,
+    comentariosCount: r.comentarios,
+    arquivoId: r.arquivoId,
+    arquivoBase64: urlArquivo(r.arquivoId) ?? undefined,
+    arquivoNome: r.arquivoId ? `resumo-${r.titulo}`.slice(0, 60) : undefined,
+    arquivoTipo: r.arquivoId ? 'pdf' : undefined,
+    criadoEm: carimbo(r.criadoEm),
+    privado: r.privado,
+    avaliacaoMedia: r.avaliacaoMedia,
+    minhaNota: r.minhaNota,
+  };
+};
 
-// ── Criar um resumo novo ────────────────────────────────────────────
+// ── Criar ──
 export interface AnexoResumo { nome: string; base64: string; tipo: string; tamanho: number }
 
 export const criarResumo = async (dados: {
-  autorUid: string; autorNome: string; autorFoto?: string | null;
+  autorUid?: string; autorNome?: string; autorFoto?: string | null;
   materia: string; titulo: string; corpo: string; anexo?: AnexoResumo | null;
 }): Promise<boolean> => {
   try {
-    if (!dados.autorUid || !dados.titulo.trim() || !dados.corpo.trim()) return false;
-    // ID legível (slug do título + sufixo curto) em vez do ID aleatório do
-    // addDoc — facilita identificar o documento direto na lista do Firestore.
-    const id = gerarIdLegivel(dados.titulo);
-    await setDoc(doc(db, COLECAO, id), {
-      autorUid: dados.autorUid,
-      autorNome: dados.autorNome || 'Anônimo',
-      autorFoto: dados.autorFoto || null,
-      materia: dados.materia.trim() || 'Geral',
-      titulo: dados.titulo.trim(),
-      corpo: dados.corpo.trim(),
-      curtidas: [],
-      curtidasCount: 0,
-      descurtidas: [],
-      descurtidasCount: 0,
-      comentariosCount: 0,
-      privado: false,
-      criadoEm: serverTimestamp(),
-      ...(dados.anexo ? {
-        arquivoNome: dados.anexo.nome,
-        arquivoBase64: dados.anexo.base64,
-        arquivoTipo: dados.anexo.tipo,
-        arquivoTamanho: dados.anexo.tamanho,
-      } : {}),
+    if (!dados.titulo.trim() || !dados.corpo.trim()) return false;
+    const arquivoId = dados.anexo ? (await enviarBase64(dados.anexo.base64, dados.anexo.nome)).id : null;
+    await criarResumoApi({
+      titulo: dados.titulo.trim(), corpo: dados.corpo.trim(),
+      materia: dados.materia.trim() && dados.materia.trim() !== 'Geral' ? dados.materia.trim() : null,
+      arquivoId,
     });
     return true;
   } catch (e) {
@@ -76,38 +84,26 @@ export const criarResumo = async (dados: {
   }
 };
 
-// ── Buscar resumos (recentes ou mais populares) ─────────────────────
-// Resumos marcados como `privado` só voltam pra quem é o próprio autor
-// (uidAtual) — filtrado no cliente pra não depender de índice composto.
+// ── Buscar (recentes ou mais curtidos); privados alheios o servidor já esconde ──
 export const buscarResumos = async (
   ordenacao: 'recentes' | 'populares',
   max = 30,
-  uidAtual?: string | null,
+  _uidAtual?: string | null,
 ): Promise<Resumo[]> => {
   try {
-    const q = ordenacao === 'recentes'
-      ? query(collection(db, COLECAO), orderBy('criadoEm', 'desc'), limit(max))
-      : query(collection(db, COLECAO), orderBy('curtidasCount', 'desc'), limit(max));
-    const snap = await getDocs(q);
-    const lista = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Resumo[];
-    return lista.filter(r => !r.privado || r.autorUid === uidAtual);
+    return (await listarResumos({ ordem: ordenacao, limite: max })).itens.map(legado);
   } catch (e) {
     console.error('Erro ao buscar resumos:', e);
     return [];
   }
 };
 
-// ── Editar um resumo existente (só quem é o autor deve poder chamar) ──
-export const editarResumo = async (resumoId: string, dados: {
-  materia: string; titulo: string; corpo: string;
-}): Promise<boolean> => {
+export const editarResumo = async (resumoId: string, dados: { materia: string; titulo: string; corpo: string }): Promise<boolean> => {
   try {
     if (!dados.titulo.trim() || !dados.corpo.trim()) return false;
-    const ref = doc(db, COLECAO, resumoId);
-    await updateDoc(ref, {
-      materia: dados.materia.trim() || 'Geral',
-      titulo: dados.titulo.trim(),
-      corpo: dados.corpo.trim(),
+    await editarResumoApi(resumoId, {
+      titulo: dados.titulo.trim(), corpo: dados.corpo.trim(),
+      materia: dados.materia.trim() && dados.materia.trim() !== 'Geral' ? dados.materia.trim() : null,
     });
     return true;
   } catch (e) {
@@ -116,70 +112,34 @@ export const editarResumo = async (resumoId: string, dados: {
   }
 };
 
-// ── Apagar um resumo (só quem é o autor deve poder chamar) ───────────
 export const apagarResumo = async (resumoId: string): Promise<boolean> => {
-  try {
-    await deleteDoc(doc(db, COLECAO, resumoId));
-    return true;
-  } catch (e) {
-    console.error('Erro ao apagar resumo:', e);
-    return false;
-  }
+  try { await apagarResumoApi(resumoId); return true; }
+  catch (e) { console.error('Erro ao apagar resumo:', e); return false; }
 };
 
-// ── Tornar um resumo privado (só o autor vê) ou público novamente ────
 export const alternarPrivacidadeResumo = async (resumoId: string, privadoAtual: boolean): Promise<boolean> => {
-  try {
-    const ref = doc(db, COLECAO, resumoId);
-    await updateDoc(ref, { privado: !privadoAtual });
-    return true;
-  } catch (e) {
-    console.error('Erro ao alterar privacidade do resumo:', e);
-    return false;
-  }
+  try { await editarResumoApi(resumoId, { privado: !privadoAtual }); return true; }
+  catch (e) { console.error('Erro ao alterar privacidade do resumo:', e); return false; }
 };
 
-// ── Curtir / não curtir (uma exclui a outra) ─────────────────────────
-// Transação pra os contadores não descolarem das listas com cliques rápidos.
+// ── Curtir / não curtir (uma exclui a outra; tocar de novo desfaz) ──
 export type Reacao = 'curtir' | 'descurtir';
 
-export const reagirResumo = async (resumoId: string, uid: string, reacao: Reacao): Promise<'adicionou' | 'removeu' | null> => {
+export const reagirResumo = async (resumoId: string, _uid: string, reacao: Reacao, atual?: Reacao | null): Promise<'adicionou' | 'removeu' | null> => {
   try {
-    return await runTransaction(db, async (tx) => {
-      const ref = doc(db, COLECAO, resumoId);
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return null;
-      const r = snap.data() as any;
-      const curtidas: string[] = r.curtidas || [];
-      const descurtidas: string[] = r.descurtidas || [];
-      const alvo = reacao === 'curtir' ? curtidas : descurtidas;
-      const oposta = reacao === 'curtir' ? descurtidas : curtidas;
-
-      const jaTinha = alvo.includes(uid);
-      const novoAlvo = jaTinha ? alvo.filter(u => u !== uid) : [...alvo, uid];
-      const novaOposta = oposta.filter(u => u !== uid);
-      const novasCurtidas = reacao === 'curtir' ? novoAlvo : novaOposta;
-      const novasDescurtidas = reacao === 'curtir' ? novaOposta : novoAlvo;
-
-      tx.update(ref, {
-        curtidas: novasCurtidas,
-        curtidasCount: novasCurtidas.length,
-        descurtidas: novasDescurtidas,
-        descurtidasCount: novasDescurtidas.length,
-      });
-      return jaTinha ? 'removeu' : 'adicionou';
-    });
+    const desfazer = atual === reacao;
+    await reagirApi(resumoId, desfazer ? null : reacao);
+    return desfazer ? 'removeu' : 'adicionou';
   } catch (e) {
     console.error('Erro ao reagir ao resumo:', e);
     return null;
   }
 };
 
-// Mantido pra quem ainda chama a API antiga.
-export const alternarCurtidaResumo = async (resumoId: string, uid: string, _jaCurtiu: boolean): Promise<boolean> =>
-  (await reagirResumo(resumoId, uid, 'curtir')) !== null;
+export const alternarCurtidaResumo = async (resumoId: string, uid: string, jaCurtiu: boolean): Promise<boolean> =>
+  (await reagirResumo(resumoId, uid, 'curtir', jaCurtiu ? 'curtir' : null)) !== null;
 
-// ── Comentários (subcoleção resumos/{id}/comentarios) ────────────────
+// ── Comentários ──
 export interface Comentario {
   id: string;
   autorUid: string;
@@ -190,23 +150,34 @@ export interface Comentario {
   editadoEm?: any;
 }
 
-export const ouvirComentarios = (resumoId: string, aoMudar: (lista: Comentario[]) => void) =>
-  onSnapshot(
-    query(collection(db, COLECAO, resumoId, 'comentarios'), orderBy('criadoEm', 'asc')),
-    snap => aoMudar(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))),
-    e => console.error('Erro ao ouvir comentários:', e),
-  );
+const comentarioLegado = (c: ComentarioApi): Comentario => ({
+  id: c.id, autorUid: c.autor.id, autorNome: c.autor.nome, autorFoto: urlArquivo(c.autor.fotoId),
+  texto: c.texto, criadoEm: carimbo(c.criadoEm), editadoEm: carimbo(c.editadoEm),
+});
+
+// "Ouvir" = carrega agora e de novo a cada 15 s enquanto os comentários estão abertos.
+// Devolve a função que para (igual ao onSnapshot de antes).
+const recarregadores = new Map<string, () => void>();
+export const ouvirComentarios = (resumoId: string, aoMudar: (lista: Comentario[]) => void) => {
+  let ativo = true;
+  const carregar = () => listarComentarios(resumoId)
+    .then(l => { if (ativo) aoMudar(l.map(comentarioLegado)); })
+    .catch(e => console.error('Erro ao carregar comentários:', e));
+  carregar();
+  recarregadores.set(resumoId, carregar);
+  const id = setInterval(carregar, 15000);
+  return () => { ativo = false; clearInterval(id); recarregadores.delete(resumoId); };
+};
+const recarregar = (resumoId: string) => recarregadores.get(resumoId)?.();
 
 export const comentarResumo = async (resumoId: string, dados: {
-  autorUid: string; autorNome: string; autorFoto: string | null; texto: string;
+  autorUid?: string; autorNome?: string; autorFoto?: string | null; texto: string;
 }): Promise<boolean> => {
   try {
     const texto = dados.texto.trim();
     if (!texto) return false;
-    await addDoc(collection(db, COLECAO, resumoId, 'comentarios'), {
-      ...dados, texto: texto.slice(0, 1000), criadoEm: serverTimestamp(),
-    });
-    await updateDoc(doc(db, COLECAO, resumoId), { comentariosCount: increment(1) });
+    await comentar(resumoId, texto.slice(0, 1000));
+    recarregar(resumoId);
     return true;
   } catch (e) {
     console.error('Erro ao comentar:', e);
@@ -218,9 +189,8 @@ export const editarComentario = async (resumoId: string, comentarioId: string, t
   try {
     const t = texto.trim();
     if (!t) return false;
-    await updateDoc(doc(db, COLECAO, resumoId, 'comentarios', comentarioId), {
-      texto: t.slice(0, 1000), editadoEm: serverTimestamp(),
-    });
+    await editarComentarioApi(comentarioId, t.slice(0, 1000));
+    recarregar(resumoId);
     return true;
   } catch (e) {
     console.error('Erro ao editar comentário:', e);
@@ -230,8 +200,8 @@ export const editarComentario = async (resumoId: string, comentarioId: string, t
 
 export const apagarComentario = async (resumoId: string, comentarioId: string): Promise<boolean> => {
   try {
-    await deleteDoc(doc(db, COLECAO, resumoId, 'comentarios', comentarioId));
-    await updateDoc(doc(db, COLECAO, resumoId), { comentariosCount: increment(-1) });
+    await apagarComentarioApi(comentarioId);
+    recarregar(resumoId);
     return true;
   } catch (e) {
     console.error('Erro ao apagar comentário:', e);

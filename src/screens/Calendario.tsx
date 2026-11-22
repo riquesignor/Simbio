@@ -7,11 +7,12 @@ import {
   useWindowDimensions, Animated, Vibration, PanResponder, Pressable,
 } from 'react-native';
 import { useAppSettings } from '../contexts/AppSettingsContext';
-import { db } from '../config/firebaseConfig';
 import {
-  collection, query, where, getDocs, addDoc, updateDoc,
-  deleteDoc, doc, setDoc, getDoc, serverTimestamp, onSnapshot
-} from 'firebase/firestore';
+  eu, listarLembretes, criarLembrete as criarLembreteApi, editarLembrete as editarLembreteApi,
+  apagarLembrete as apagarLembreteApi, listarEventos, criarEvento as criarEventoApi,
+  editarEvento as editarEventoApi, apagarEvento as apagarEventoApi,
+} from '../api';
+import { usuarioLegado } from '../api/legado';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,7 +20,6 @@ import { RefreshControl } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import SymbiusTabBar from '../components/SymbiusTabBar';
-import { dispararPushSerie } from '../services/pushNotificationsService';
 
 
 
@@ -170,15 +170,11 @@ useEffect(() => {
   const buscarRA = async () => {
   if (!uid) return;
   try {
-    const snap = await getDoc(doc(db, 'usuarios', uid));
-    if (snap.exists()) {
-      const dados = snap.data();
-      const raLimpo = dados.ra?.replace(/[\/\\]/g, '');
-      const raValido = raLimpo && raLimpo !== 'N/A' && raLimpo.length > 0;
-      setTipo(dados.tipo);
-      setTurma(dados.turma);
-      setUserRA(raValido ? raLimpo : uid);
-    }
+    // os lembretes agora são da conta (não mais do RA); userRA só marca "perfil carregado"
+    const dados = usuarioLegado(await eu());
+    setTipo(dados.tipo);
+    setTurma(dados.turma);
+    setUserRA(dados.uid);
   } catch (e) { console.error('Erro buscar RA:', e); }
 };
   buscarRA();
@@ -292,11 +288,11 @@ useEffect(() => {
   const carregarLembretes = async () => {
   if (!userRA) return;
   try {
-    const snap = await getDocs(collection(db, 'lembretes', userRA, 'lembretes'));
+    const lista = await listarLembretes();
     const mapa = new Map<string, any[]>();
     const todos: any[] = [];
-    snap.forEach(d => {
-      const ev: any = { id: d.id, ...d.data() };
+    lista.forEach(l => {
+      const ev: any = { ...l };
       todos.push(ev);
       if (!mapa.has(ev.data)) mapa.set(ev.data, []);
       mapa.get(ev.data)!.push(ev);
@@ -311,31 +307,12 @@ useEffect(() => {
     const mapa = new Map<string, any[]>();
     const todos: any[] = [];
 
-    for (const tipo of Object.keys(TIPO_COLLECTION)) {
-      const config = TIPO_COLLECTION[tipo];
-      let snap;
-      
-      const subRef = collection(db, 'eventos_admin', PARENT_DOC, config.sub);
-
-      if (isAdmin) {
-        snap = await getDocs(subRef);
-      } else if (serie) {
-        snap = await getDocs(query(
-          subRef,
-          where('series', 'array-contains', serie)
-        ));
-      } else continue;
-
-      snap.forEach(d => {
-        const ev: any = { 
-          id: d.id, 
-          _sub: config.sub,
-          ...d.data() 
-        };
-        todos.push(ev);
-        if (!mapa.has(ev.data)) mapa.set(ev.data, []);
-        mapa.get(ev.data)!.push(ev);
-      });
+    // o servidor já devolve só os eventos da série da pessoa (o administrador vê todos)
+    for (const e of await listarEventos()) {
+      const ev: any = { ...e, _sub: TIPO_COLLECTION[e.tipo]?.sub };
+      todos.push(ev);
+      if (!mapa.has(ev.data)) mapa.set(ev.data, []);
+      mapa.get(ev.data)!.push(ev);
     }
 
     todos.sort((a, b) => a.data.localeCompare(b.data));
@@ -376,13 +353,12 @@ useEffect(() => {
   setSalvandoLemb(true);
   try {
     const dados = {
-      uid,
       data:      diaSelecionado,
       titulo:    capitalizarPrimeira(lembreTitulo.trim()),
       descricao: capitalizarPrimeira(lembreDesc.trim()),
     };
     if (lembEditandoId) {
-      await updateDoc(doc(db, 'lembretes', userRA, 'lembretes', lembEditandoId), dados);
+      await editarLembreteApi(lembEditandoId, { ...dados, descricao: dados.descricao || null });
       setLembretes(prev => {
         const nova = new Map(prev);
         const lista = (nova.get(diaSelecionado) || []).map(e =>
@@ -393,10 +369,8 @@ useEffect(() => {
       });
       setToast('Lembrete atualizado');
     } else {
-      const ref = await addDoc(collection(db, 'lembretes', userRA, 'lembretes'), {
-        ...dados, criado_em: serverTimestamp(),
-      });
-      const novo = { id: ref.id, ...dados };
+      const criado = await criarLembreteApi({ ...dados, descricao: dados.descricao || null });
+      const novo = { ...criado };
       setLembretes(prev => {
         const nova = new Map(prev);
         if (!nova.has(diaSelecionado)) nova.set(diaSelecionado, []);
@@ -431,7 +405,7 @@ useEffect(() => {
     onOk:   async () => {
       if (!userRA) return;
       try {
-        await deleteDoc(doc(db, 'lembretes', userRA, 'lembretes', id));
+        await apagarLembreteApi(id);
         setLembretes(prev => {
           const nova = new Map(prev);
           const lista = (nova.get(diaSelecionado) || []).filter(e => e.id !== id);
@@ -492,29 +466,15 @@ useEffect(() => {
     return;
   }
 
+    const payload = { ...dados, tipo: adminTipo as any, descricao: dados.descricao || null };
     if (admEditandoId) {
-      // Edição: usa a sub original
-      const eventoOriginal = adminTodos.find(e => e.id === admEditandoId);
-      const subOriginal = eventoOriginal?._sub || config.sub;
-      
-      await updateDoc(
-        doc(db, 'eventos_admin', PARENT_DOC, subOriginal, admEditandoId),
-        dados
-      );
+      await editarEventoApi(admEditandoId, payload);
       await carregarEventosAdmin();
       setToast('Evento atualizado');
     } else {
-      await setDoc(doc(db, 'eventos_admin', PARENT_DOC), 
-        { _placeholder: true }, 
-        { merge: true }
-      );
-      const novoId = gerarIdAleatorio(config.prefix);
-      await setDoc(
-        doc(db, 'eventos_admin', PARENT_DOC, config.sub, novoId),
-        { ...dados, criado_em: serverTimestamp() }
-      );
-
-      const novo = { id: novoId, _sub: config.sub, ...dados };
+      // o servidor grava e avisa por push os alunos das séries escolhidas
+      const criado = await criarEventoApi(payload);
+      const novo = { ...criado, _sub: config.sub };
       setAdminTodos(prev => [...prev, novo].sort((a,b) => a.data.localeCompare(b.data)));
       setEventosAdmin(prev => {
         const nova = new Map(prev);
@@ -523,13 +483,6 @@ useEffect(() => {
         return nova;
       });
       setToast('Evento publicado');
-      const [, mEv, dEv] = adminData.split('-').map(Number);
-      dispararPushSerie({
-        series: adminSeries,
-        titulo: `Novo ${adminTipo.toLowerCase()} na agenda`,
-        corpo: `${dados.titulo} · ${dEv} de ${MESES[mEv - 1]}`,
-        dados: { tipo: 'evento_admin', eventoId: novoId, tipoEvento: adminTipo },
-      });
     }
 
     setModalAdminForm(false);
@@ -550,10 +503,7 @@ useEffect(() => {
     btn:    'Excluir',
     onOk:   async () => {
       try {
-        const evento = adminTodos.find(e => e.id === id);
-        const subOrigem = evento?._sub || 'eventos';
-
-        await deleteDoc(doc(db, 'eventos_admin', PARENT_DOC, subOrigem, id));
+        await apagarEventoApi(id);
         
         setEventosAdmin(prev => {
           const nova = new Map(prev);

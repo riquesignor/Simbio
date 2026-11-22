@@ -17,7 +17,7 @@ export interface NovoResumo {
 export interface Comentario { id: string; resumoId: string; texto: string; criadoEm: string; editadoEm: string | null; autor: PessoaResumo }
 
 // paginação: passe `antes: proximo` da página anterior
-export const listarResumos = (f: { materia?: string; autor?: string; antes?: string; limite?: number } = {}) =>
+export const listarResumos = (f: { materia?: string; autor?: string; antes?: string; limite?: number; ordem?: 'recentes' | 'populares' } = {}) =>
   requisitar<{ itens: Resumo[]; proximo: string | null }>('GET', `/resumos${qs(f)}`);
 export const verResumo = (id: string) => requisitar<{ resumo: Resumo }>('GET', `/resumos/${id}`).then(r => r.resumo);
 export const criarResumo = (d: NovoResumo) => requisitar<{ resumo: Resumo }>('POST', '/resumos', { corpo: d }).then(r => r.resumo);

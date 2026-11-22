@@ -99,5 +99,5 @@ export const equipar = (ancora: Ancora, cosmeticoId: string | null) =>
 export interface LinhaRanking extends PessoaResumo {
   posicao: number; xp: number; serie: string | null; sala: string | null; nivel: Nivel; equipados: Equipados;
 }
-export const ranking = (op: { pagina?: number; tamanho?: number; serie?: string } = {}) =>
+export const ranking = (op: { pagina?: number; tamanho?: number; serie?: string; papel?: 'aprender' | 'ensinar' } = {}) =>
   requisitar<{ pagina: number; total: number; minhaPosicao: number | null; itens: LinhaRanking[] }>('GET', `/ranking${qs(op)}`);

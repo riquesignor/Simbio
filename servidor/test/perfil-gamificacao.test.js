@@ -147,3 +147,14 @@ describe('Busca de pessoas', () => {
     assert.equal((await amb.http('GET', '/usuarios?busca=%25', { token: beto.token })).json.itens.length, 0, '% não vira coringa');
   });
 });
+
+describe('Ranking por papel', () => {
+  it('a aba Mentores só mostra quem ensina', async () => {
+    const mentor = await criarAlunoAtivo(amb);
+    const aprendiz = await criarAlunoAtivo(amb);
+    await amb.http('PATCH', '/eu', { token: mentor.token, corpo: { papel: 'ensinar' } });
+    const ids = (await amb.http('GET', '/ranking?papel=ensinar&tamanho=50', { token: aprendiz.token })).json.itens.map(u => u.id);
+    assert.ok(ids.includes(mentor.id));
+    assert.ok(!ids.includes(aprendiz.id));
+  });
+});

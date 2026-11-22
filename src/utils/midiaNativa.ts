@@ -97,6 +97,20 @@ export const escolherDocumentoBase64 = async (): Promise<{ nome: string; base64:
 // Grava o base64 num arquivo temporário e abre a folha de compartilhamento do
 // sistema (de lá o usuário salva, abre num leitor de PDF, etc).
 export const abrirArquivoBase64 = async (base64: string, nomeArquivo: string, mimeType: string) => {
+  // Arquivo que veio da API (URL): baixa e abre/compartilha
+  if (/^https?:/.test(base64)) {
+    if (Platform.OS === 'web') { window.open(base64, '_blank'); return; }
+    try {
+      const destino = `${FileSystem.cacheDirectory}${nomeArquivo.replace(/[^\w.\-]/g, '_')}`;
+      await FileSystem.downloadAsync(base64, destino);
+      if (!(await Sharing.isAvailableAsync())) { Alert.alert('Indisponível', 'Não foi possível abrir o arquivo neste aparelho.'); return; }
+      await Sharing.shareAsync(destino, { mimeType, dialogTitle: nomeArquivo });
+    } catch (e) {
+      console.log('Erro ao baixar arquivo:', e);
+      Alert.alert('Erro', 'Não foi possível abrir o arquivo.');
+    }
+    return;
+  }
   if (Platform.OS === 'web') {
     const link = document.createElement('a');
     link.href = base64.startsWith('data:') ? base64 : `data:${mimeType};base64,${base64}`;

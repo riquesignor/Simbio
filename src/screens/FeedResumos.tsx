@@ -5,8 +5,7 @@ import {
   StatusBar, ActivityIndicator, Modal, TextInput,
   KeyboardAvoidingView, Platform, Image, Alert, PanResponder, Animated, Dimensions,
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { eu, urlArquivo } from '../api';
 import { confirmar } from '../utils/confirmar';
 import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,7 +19,6 @@ import {
   editarResumo, apagarResumo, alternarPrivacidadeResumo,
   Comentario, ouvirComentarios, comentarResumo, apagarComentario, editarComentario, AnexoResumo,
 } from '../services/resumosService';
-import { dispararPush } from '../services/pushNotificationsService';
 import { escolherDocumentoBase64, abrirArquivoBase64 } from '../utils/midiaNativa';
 
 const fotoUri = (foto?: string | null) =>
@@ -109,18 +107,7 @@ export default function FeedResumos({ navigation, route }: any) {
   const [perfis, setPerfis] = useState<Record<string, { nome?: string; foto?: string | null }>>({});
   const perfisAssinados = useRef<Set<string>>(new Set());
   const cancelarPerfis = useRef<(() => void)[]>([]);
-  const garantirPerfis = (uids: string[]) => {
-    uids.filter(Boolean).forEach(u => {
-      if (perfisAssinados.current.has(u)) return;
-      perfisAssinados.current.add(u);
-      cancelarPerfis.current.push(onSnapshot(doc(db, 'usuarios', u), snap => {
-        if (!snap.exists()) return;
-        const d: any = snap.data();
-        setPerfis(p => ({ ...p, [u]: { nome: d.nome_completo, foto: d.foto || d.foto_url || null } }));
-      }, () => {}));
-    });
-  };
-  useEffect(() => () => cancelarPerfis.current.forEach(f => f()), []);
+  const garantirPerfis = (_uids: string[]) => {};
 
   // ── Comentários ──
   const [resumoComentarios, setResumoComentarios] = useState<Resumo | null>(null);
@@ -152,13 +139,10 @@ export default function FeedResumos({ navigation, route }: any) {
     }
     if (!uidAtual) return;
     try {
-      const snap = await getDoc(doc(db, 'usuarios', uidAtual));
-      if (snap.exists()) {
-        const d = snap.data() as any;
-        setMeuNome(d.nome_completo || 'Anônimo');
-        setMinhaFoto(d.foto || d.foto_url || null);
-        setMeuTipo(String(d.tipo || '').toLowerCase());
-      }
+      const u = await eu();
+      setMeuNome(u.nome || 'Anônimo');
+      setMinhaFoto(urlArquivo(u.fotoId));
+      setMeuTipo(String(u.tipo || '').toLowerCase());
     } catch (e) { console.log('Erro ao carregar perfil do feed:', e); }
   }, [uid]);
 
@@ -177,32 +161,22 @@ export default function FeedResumos({ navigation, route }: any) {
     if (!uid || processandoCurtida) return;
     setProcessandoCurtida(item.id);
     // Atualização otimista (curtir e não curtir se excluem)
+    const atual: Reacao | null = item.curtidas?.includes(uid) ? 'curtir' : item.descurtidas?.includes(uid) ? 'descurtir' : null;
+    const nova: Reacao | null = atual === reacao ? null : reacao;
     setResumos(prev => prev.map(r => {
       if (r.id !== item.id) return r;
-      const curtidas = r.curtidas || [];
-      const descurtidas = r.descurtidas || [];
-      const alvo = reacao === 'curtir' ? curtidas : descurtidas;
-      const jaTinha = alvo.includes(uid);
-      const novoAlvo = jaTinha ? alvo.filter(u => u !== uid) : [...alvo, uid];
-      const novasCurtidas = reacao === 'curtir' ? novoAlvo : curtidas.filter(u => u !== uid);
-      const novasDescurtidas = reacao === 'curtir' ? descurtidas.filter(u => u !== uid) : novoAlvo;
+      const curtidasCount = (r.curtidasCount || 0) - (atual === 'curtir' ? 1 : 0) + (nova === 'curtir' ? 1 : 0);
+      const descurtidasCount = (r.descurtidasCount || 0) - (atual === 'descurtir' ? 1 : 0) + (nova === 'descurtir' ? 1 : 0);
       return {
         ...r,
-        curtidas: novasCurtidas, curtidasCount: novasCurtidas.length,
-        descurtidas: novasDescurtidas, descurtidasCount: novasDescurtidas.length,
+        curtidas: nova === 'curtir' ? [uid] : [], curtidasCount,
+        descurtidas: nova === 'descurtir' ? [uid] : [], descurtidasCount,
       };
     }));
-    const resultado = await reagirResumo(item.id, uid, reacao);
+    // o servidor avisa o autor por push quando alguém curte
+    const resultado = await reagirResumo(item.id, uid, reacao, atual);
     setProcessandoCurtida(null);
-    if (resultado === null) { carregarResumos(); return; }
-    if (resultado === 'adicionou' && reacao === 'curtir' && item.autorUid !== uid) {
-      dispararPush({
-        destinatarioUid: item.autorUid,
-        titulo: 'Curtiram seu resumo',
-        corpo: `${meuNome} curtiu "${item.titulo}"`,
-        dados: { tipo: 'resumo_curtida', resumoId: item.id },
-      });
-    }
+    if (resultado === null) carregarResumos();
   };
 
   const handleComentar = async () => {
@@ -225,14 +199,6 @@ export default function FeedResumos({ navigation, route }: any) {
     if (!ok) { Alert.alert('Erro', 'Não foi possível comentar.'); return; }
     setTextoComentario('');
     setResumos(prev => prev.map(r => r.id === alvo.id ? { ...r, comentariosCount: (r.comentariosCount || 0) + 1 } : r));
-    if (alvo.autorUid !== uid) {
-      dispararPush({
-        destinatarioUid: alvo.autorUid,
-        titulo: 'Novo comentário no seu resumo',
-        corpo: `${meuNome}: ${texto.slice(0, 100)}`,
-        dados: { tipo: 'resumo_comentario', resumoId: alvo.id },
-      });
-    }
   };
 
   const handleApagarComentario = async (c: Comentario) => {
