@@ -70,19 +70,38 @@ export function criarRotasGrupos({ db, cfg, enviarPush, tempoReal }) {
       descricao: z.string().trim().max(200).nullable().optional(),
       materia: z.string().trim().max(60).nullable().optional(),
       convidados: z.array(uuid).max(MAX_MEMBROS_GRUPO - 1).default([]),
+      membros: z.array(uuid).max(MAX_MEMBROS_GRUPO - 1).default([]),   // quem tem elo comigo entra direto
     }), req.body);
-    const { id, validos } = await comoEu(req, async (c) => {
+    if (new Set([...d.membros, ...d.convidados]).size > MAX_MEMBROS_GRUPO - 1) {
+      throw conflito('grupo_cheio', `O grupo tem no máximo ${MAX_MEMBROS_GRUPO} pessoas.`);
+    }
+    const { id, validos, diretos } = await comoEu(req, async (c) => {
       const materiaId = d.materia ? (await idsDeMaterias(c, [d.materia]))[0] : null;
       const { id } = (await c.query(
         `INSERT INTO conversas (tipo, nome, descricao, materia_id, criado_por) VALUES ('grupo', $1, $2, $3, $4) RETURNING id`,
         [d.nome, d.descricao ?? null, materiaId, req.usuario.id])).rows[0];
       await c.query(`INSERT INTO conversa_membros (conversa_id, usuario_id, papel) VALUES ($1, $2, 'admin')`, [id, req.usuario.id]);
-      const { validos } = await convidar(c, id, d.nome, { id: req.usuario.id }, d.convidados);
+      // só entra direto quem tem (ou teve) elo comigo; os demais viram convite
+      const diretos = d.membros.length ? (await c.query(
+        `SELECT u.id FROM usuarios u
+          WHERE u.id = ANY ($1::text[]::uuid[]) AND u.id <> $2 AND u.status = 'ativo' AND u.excluido_em IS NULL
+            AND EXISTS (SELECT 1 FROM elos e WHERE e.usuario_a = least(u.id, $2) AND e.usuario_b = greatest(u.id, $2))`,
+        [d.membros, req.usuario.id])).rows.map(x => x.id) : [];
+      for (const u of diretos) {
+        await c.query(`INSERT INTO conversa_membros (conversa_id, usuario_id, papel) VALUES ($1, $2, 'membro')`, [id, u]);
+      }
+      const resto = [...d.convidados, ...d.membros.filter(u => !diretos.includes(u))];
+      const { validos } = await convidar(c, id, d.nome, { id: req.usuario.id }, resto);
       await mensagemSistema(c, id, `${primeiroNome(req)} criou o grupo`);
-      return { id, validos };
+      return { id, validos, diretos };
     });
     await avisarConvidados(validos, id, d.nome, primeiroNome(req));
-    res.status(201).json({ grupoId: id, convitesEnviados: validos.length });
+    for (const u of diretos) {
+      await enviarPush({ usuarioId: u, tipo: 'grupo_adicionado', titulo: 'Novo grupo de estudo',
+        corpo: `${primeiroNome(req)} te colocou em "${d.nome}"`, dados: { grupoId: id }, tag: `grupo_${id}` }).catch(() => {});
+    }
+    if (diretos.length) tempoReal.emitir(diretos, { tipo: 'conversas' });
+    res.status(201).json({ grupoId: id, convitesEnviados: validos.length, adicionados: diretos.length });
   });
 
   r.patch('/grupos/:id', login, async (req, res) => {

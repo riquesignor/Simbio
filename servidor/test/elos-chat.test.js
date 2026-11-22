@@ -239,4 +239,14 @@ describe('Grupos', () => {
     const membros = (await pedir(a, 'GET', `/conversas/${g.grupoId}`)).json.membros;
     assert.deepEqual(membros.map(m => [m.id, m.papel]), [[a.id, 'admin']], 'quem sobrou virou admin');
   });
+
+  it('quem tem elo comigo entra direto; quem não tem recebe convite', async () => {
+    const { aluno: dono, prof: amigo } = await parComElo();
+    const estranho = await criarAlunoAtivo(amb);
+    const g = (await pedir(dono, 'POST', '/grupos', { nome: 'Direto', membros: [amigo.id, estranho.id] })).json;
+    assert.deepEqual([g.adicionados, g.convitesEnviados], [1, 1]);
+    assert.equal((await pedir(amigo, 'POST', `/conversas/${g.grupoId}/mensagens`, { conteudo: 'já estou aqui' })).status, 201);
+    assert.equal((await pedir(estranho, 'GET', `/conversas/${g.grupoId}/mensagens`)).status, 404);
+    assert.equal((await pedir(dono, 'GET', '/conversas')).json.itens.find(c => c.id === g.grupoId).membros, 2);
+  });
 });

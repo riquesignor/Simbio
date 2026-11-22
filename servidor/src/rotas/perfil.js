@@ -106,6 +106,18 @@ export function criarRotasPerfil({ db, cfg }) {
     res.json({ materias: (await db.query(`SELECT nome, area FROM materias ORDER BY nome`)).rows });
   });
 
+  // Busca de pessoas pelo nome (convidar para grupo). Só o básico, que todo perfil mostra.
+  r.get('/usuarios', login, async (req, res) => {
+    const busca = String(req.query.busca ?? '').trim().slice(0, 60);
+    if (busca.length < 2) return res.json({ itens: [] });
+    const termo = `%${busca.replace(/[%_\\]/g, ch => `\\${ch}`)}%`;
+    const { rows } = await db.query(
+      `SELECT id, nome_completo, foto_id FROM usuarios
+        WHERE status = 'ativo' AND excluido_em IS NULL AND id <> $2 AND nome_completo ILIKE $1
+        ORDER BY nome_completo LIMIT 20`, [termo, req.usuario.id]);
+    res.json({ itens: rows.map(u => ({ id: u.id, nome: u.nome_completo, fotoId: u.foto_id })) });
+  });
+
   r.get('/usuarios/:id', login, async (req, res) => {
     const id = idDaRota(req);
     const p = await db.transacao(c => perfilVisto(c, id, req.usuario), { usuarioId: req.usuario.id });

@@ -55,6 +55,9 @@ export interface Preferencias {
 // ── perfil ──
 export const listarMaterias = () =>
   requisitar<{ materias: { nome: string; area: string }[] }>('GET', '/materias').then(r => r.materias);
+// Busca pelo nome (mínimo 2 letras, até 20 pessoas)
+export const buscarPessoas = (busca: string) =>
+  requisitar<{ itens: PessoaResumo[] }>('GET', `/usuarios${qs({ busca })}`).then(r => r.itens);
 export const verPerfil = (id: string) =>
   requisitar<{ usuario: PerfilPublico }>('GET', `/usuarios/${id}`).then(r => r.usuario);
 export const editarPerfil = (dados: EdicaoPerfil) =>

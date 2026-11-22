@@ -134,3 +134,16 @@ describe('Ranking', () => {
     assert.equal((await pedir(escondido, 'GET', '/ranking')).json.minhaPosicao, null);
   });
 });
+
+describe('Busca de pessoas', () => {
+  it('acha pelo trecho do nome, sem eu mesmo, e exige 2 letras', async () => {
+    const ana = await criarAlunoAtivo(amb, { nome: 'Anabela Buscada Silva' });
+    const beto = await criarAlunoAtivo(amb);
+    const r = (await amb.http('GET', '/usuarios?busca=buscada', { token: beto.token })).json.itens;
+    assert.deepEqual(r.map(u => u.id), [ana.id]);
+    assert.deepEqual(Object.keys(r[0]).sort(), ['fotoId', 'id', 'nome'], 'só o básico');
+    assert.equal((await amb.http('GET', '/usuarios?busca=buscada', { token: ana.token })).json.itens.length, 0);
+    assert.equal((await amb.http('GET', '/usuarios?busca=a', { token: beto.token })).json.itens.length, 0);
+    assert.equal((await amb.http('GET', '/usuarios?busca=%25', { token: beto.token })).json.itens.length, 0, '% não vira coringa');
+  });
+});

@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Image, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../config/firebaseConfig';
+import { buscarPessoas, urlArquivo } from '../api';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
 import { F } from '../constants/theme';
 
@@ -38,23 +37,24 @@ export default function SeletorPessoas({
   const [busca, setBusca] = useState('');
   const [todos, setTodos] = useState<Pessoa[] | null>(null);
   const [carregando, setCarregando] = useState(false);
-  const carregou = useRef(false);
+  const ultimaBusca = useRef('');
 
   const buscando = busca.trim().length >= 2;
 
-  // Firestore não tem busca por trecho de texto: carrega a lista de usuários
-  // ativos uma vez (a escola é pequena) e filtra aqui.
+  // Busca no servidor pelo trecho do nome (espera a pessoa parar de digitar)
   useEffect(() => {
-    if (!buscando || carregou.current) return;
-    carregou.current = true;
-    setCarregando(true);
-    getDocs(collection(db, 'usuarios'))
-      .then(snap => setTodos(snap.docs
-        .filter(d => d.data().status === 1)
-        .map(d => ({ uid: d.id, nome: d.data().nome_completo || 'Usuário', foto: d.data().foto || null }))))
-      .catch(() => setTodos([]))
-      .finally(() => setCarregando(false));
-  }, [buscando]);
+    if (!buscando) return;
+    const termoBusca = busca.trim();
+    const t = setTimeout(() => {
+      ultimaBusca.current = termoBusca;
+      setCarregando(true);
+      buscarPessoas(termoBusca)
+        .then(lista => { if (ultimaBusca.current === termoBusca) setTodos(lista.map(p => ({ uid: p.id, nome: p.nome, foto: urlArquivo(p.fotoId) }))); })
+        .catch(() => setTodos([]))
+        .finally(() => setCarregando(false));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [busca, buscando]);
 
   const uidsMatch = useMemo(() => new Set(matches.map(m => m.uid)), [matches]);
   const ocultos = useMemo(() => new Set([meuUid, ...excluir]), [meuUid, excluir]);

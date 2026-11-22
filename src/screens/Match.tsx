@@ -5,24 +5,23 @@ import {
   Image, StatusBar, Dimensions, Platform,
   ActivityIndicator, FlatList, Vibration, Animated, PanResponder, Switch, Modal, TextInput, Alert,
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
+import { useFocusEffect } from '@react-navigation/native';
 import {
-  collection, doc, getDoc, getDocs, query, where,
-  addDoc, updateDoc, setDoc, serverTimestamp, onSnapshot
-} from 'firebase/firestore';
+  eu, verPerfil, editarPerfil, descobrir, listarSolicitacoes, pedirElo,
+  responderSolicitacao as responderSolicitacaoApi, listarElos, listarConversas,
+  criarGrupo, MAX_MEMBROS_GRUPO, tempoReal,
+} from '../api';
+import { usuarioLegado } from '../api/legado';
 import { Ionicons } from '@expo/vector-icons';
 import AnimalImagem from '../components/AnimalImagem';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppSettings } from '../contexts/AppSettingsContext';
-import { dispararPush } from '../services/pushNotificationsService';
-import { Grupo, criarGrupo, MAX_MEMBROS_GRUPO } from '../services/gruposService';
-import { enviarConviteGrupo } from '../services/convitesService';
+type Grupo = any;
 import SeletorPessoas, { Pessoa } from '../components/SeletorPessoas';
 import AvatarComCosmeticos from '../components/AvatarComCosmeticos';
-import { conversaNaoLida, ocultaParaMim, apagarConversaParaMim, msDe, previaLimpa } from '../utils/conversas';
-import { alunoDoElo } from '../utils/elos';
+import { conversaNaoLida, ocultaParaMim, apagarConversaParaMim, previaLimpa, conversaLegada, carimbo } from '../utils/conversas';
 
 // ── Fonte Poppins ──
 import { F } from '../constants/theme';
@@ -89,63 +88,6 @@ const formatarUltimoAcesso = (ultimoAcesso: any): string => {
   if (diffH < 24)   return `visto há ${diffH}h`;
   return `visto em ${date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
 };
-
-// ── Hook: ouve conversas de uma lista de matchIds ──
-function useConversas(meuUid: string | undefined, matchIds: string[]) {
-  const [conversas, setConversas] = useState<Record<string, any>>({});
-
-  useEffect(() => {
-    if (!meuUid || matchIds.length === 0) return;
-    const unsubs: (() => void)[] = [];
-
-    matchIds.forEach(outroUid => {
-      const conversaId = [meuUid, outroUid].sort().join('_');
-      const unsub = onSnapshot(doc(db, 'conversas', conversaId), snap => {
-        if (snap.exists()) {
-          setConversas(prev => ({ ...prev, [outroUid]: snap.data() }));
-        }
-      });
-      unsubs.push(unsub);
-    });
-
-    return () => unsubs.forEach(u => u());
-  }, [meuUid, matchIds.join(',')]);
-
-  return conversas;
-}
-
-// ── Hook: ouve status online de cada match ──
-function useOnlineStatus(uids: string[]) {
-  const [statuses, setStatuses] = useState<Record<string, {
-    online: boolean; ultimo_acesso: any; statusOnline: boolean;
-  }>>({});
-
-  useEffect(() => {
-    if (uids.length === 0) return;
-    const unsubs: (() => void)[] = [];
-
-    uids.forEach(uid => {
-      const unsub = onSnapshot(doc(db, 'usuarios', uid), snap => {
-        if (snap.exists()) {
-          const d = snap.data();
-          setStatuses(prev => ({
-            ...prev,
-            [uid]: {
-              online:       d.online === true && (d.online_ping ? Date.now() - msDe(d.online_ping, Date.now()) < 150000 : true),
-              ultimo_acesso: d.ultimo_acesso || null,
-              statusOnline: d.statusOnline !== false,
-            },
-          }));
-        }
-      });
-      unsubs.push(unsub);
-    });
-
-    return () => unsubs.forEach(u => u());
-  }, [uids.join(',')]);
-
-  return statuses;
-}
 
 export default function Match({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
@@ -231,30 +173,75 @@ export default function Match({ navigation, route }: any) {
     })
   ).current;
 
-  const matchUids    = matches.map(m => m.outro?.uid).filter(Boolean);
-  const conversas    = useConversas(meuUid, matchUids);
-  const onlineStatus = useOnlineStatus(matchUids);
+  // ── Tudo que esta tela mostra vem da API e é recarregado junto ──
+  //    (ao abrir, ao voltar para a tela, a cada 30 s e quando o tempo real avisa)
+  const [conversas, setConversas] = useState<Record<string, any>>({});      // por uid da outra pessoa
+  const [onlineStatus, setOnlineStatus] = useState<Record<string, { online: boolean; ultimo_acesso: any; statusOnline: boolean }>>({});
 
-  // ── Dados do usuário logado ──
-  useEffect(() => {
+  const recarregar = useCallback(async () => {
     if (!meuUid) return;
-    return onSnapshot(doc(db, 'usuarios', meuUid), snap => {
-      if (snap.exists()) setMeusDados({ ...snap.data(), uid: meuUid });
-    });
+    try {
+      const [conta, publico, sols, elos, convs] = await Promise.all([
+        eu(), verPerfil(meuUid), listarSolicitacoes(), listarElos(), listarConversas(),
+      ]);
+      setMeusDados(usuarioLegado({ ...publico, ...conta }));
+
+      const porId = new Map(convs.map(c => [c.id, c]));
+      setGrupos(convs.filter(c => c.tipo === 'grupo').map(c => conversaLegada(c, meuUid)));
+
+      // um elo por pessoa (o mais recente); conversa apagada por mim some da lista
+      const porPessoa = new Map<string, any>();
+      const mapaConversas: Record<string, any> = {};
+      const mapaOnline: Record<string, any> = {};
+      for (const e of elos) {
+        const ts = new Date(e.criadoEm).getTime();
+        const atual = porPessoa.get(e.outro.id);
+        if (atual && atual._ts >= ts) continue;
+        const conv = e.conversaId ? porId.get(e.conversaId) : undefined;
+        porPessoa.set(e.outro.id, {
+          id: e.id, _ts: ts, conversaId: e.conversaId, materia: e.materia,
+          deUid: e.souAluno ? meuUid : e.outro.id,
+          souAluno: e.souAluno,
+          outro: usuarioLegado(conv?.outro ? { ...e.outro, online: conv.outro.online } : e.outro),
+        });
+        mapaConversas[e.outro.id] = conv
+          ? { ...conversaLegada(conv, meuUid), matchFinalizado: !!e.finalizadoEm }
+          : { ocultaEm: { [meuUid]: carimbo(Date.now() + 1e12) }, data_postagem: carimbo(1) };
+        mapaOnline[e.outro.id] = { online: !!conv?.outro?.online, ultimo_acesso: null, statusOnline: true };
+      }
+      setMatches([...porPessoa.values()]);
+      setConversas(mapaConversas);
+      setOnlineStatus(mapaOnline);
+
+      // relação com cada pessoa: decide o que o botão "quero estudar" faz
+      const mapa = new Map<string, Relacao>();
+      const rel = (uid: string) => {
+        if (!mapa.has(uid)) mapa.set(uid, { aceito: false, pendenteEnviada: null, pendenteRecebida: null, recusadoEm: 0 });
+        return mapa.get(uid)!;
+      };
+      for (const e of elos) if (!e.finalizadoEm) rel(e.outro.id).aceito = true;
+      for (const sol of sols.enviadas) rel(sol.pessoa.id).pendenteEnviada = sol.id;
+      for (const sol of sols.recebidas) rel(sol.pessoa.id).pendenteRecebida = sol.id;
+      setRelacoes(mapa);
+      setSolicitacoesBrutas(sols.recebidas.map(sol => ({
+        id: sol.id, deUid: sol.pessoa.id, materia: sol.materia,
+        criadoEm: carimbo(sol.criadaEm), remetente: usuarioLegado(sol.pessoa),
+      })));
+      setRespondidas(new Set());
+      setRelacoesCarregadas(true);
+    } catch (e) {
+      console.log('Erro ao carregar Match:', e);
+    }
   }, [meuUid]);
 
-  // ── Grupos de estudo em que participo ──
-  useEffect(() => {
-    if (!meuUid) return;
-    const q = query(collection(db, 'conversas'), where('membros', 'array-contains', meuUid));
-    return onSnapshot(q, snap => {
-      const lista = snap.docs
-        .map(d => ({ id: d.id, ...(d.data() as any) }))
-        .filter((c: any) => c.isGrupo) as Grupo[];
-      lista.sort((a, b) => (b.data_postagem?.seconds ?? 0) - (a.data_postagem?.seconds ?? 0));
-      setGrupos(lista);
-    }, e => console.log('Erro grupos:', e.message));
-  }, [meuUid]);
+  useFocusEffect(useCallback(() => {
+    recarregar();
+    const id = setInterval(recarregar, 30000);
+    return () => clearInterval(id);
+  }, [recarregar]));
+  useEffect(() => tempoReal.ouvir(ev => {
+    if (['mensagem', 'conversas', 'elo_finalizado', 'lida'].includes(ev.tipo)) recarregar();
+  }), [recarregar]);
 
   // Visível por padrão: campo ausente conta como ligado.
   const perfilVisivel = meusDados?.visivel_match !== false;
@@ -262,7 +249,8 @@ export default function Match({ navigation, route }: any) {
     if (!meuUid) return;
     setSalvandoVisivel(true);
     try {
-      await updateDoc(doc(db, 'usuarios', meuUid), { visivel_match: valor });
+      await editarPerfil({ visivelMatch: valor });
+      setMeusDados((prev: any) => prev ? { ...prev, visivel_match: valor } : prev);
     } catch (e) { console.log(e); }
     finally { setSalvandoVisivel(false); }
   };
@@ -292,14 +280,13 @@ export default function Match({ navigation, route }: any) {
     if (!meuUid || !podeCriarGrupo) return;
     setCriandoGrupo(true);
     try {
-      const id = await criarGrupo({ criadorUid: meuUid, nome: grupoNome, materia: grupoMateria, membrosUids: grupoMembros });
-      const de = { uid: meuUid, nome: meusDados?.nome_completo || 'Alguém' };
-      const grupoBase = { id, nome: grupoNome.trim(), membros: [meuUid, ...grupoMembros], banidos: [] };
+      // elos entram direto; os outros escolhidos recebem convite
+      const r = await criarGrupo({
+        nome: grupoNome.trim(), materia: grupoMateria || null,
+        membros: grupoMembros, convidados: grupoConvidados.map(p => p.uid),
+      });
+      const id = r.grupoId;
       const falhas: string[] = [];
-      for (const p of grupoConvidados) {
-        try { await enviarConviteGrupo(grupoBase, de, p.uid); }
-        catch (e: any) { falhas.push(`${p.nome.split(' ')[0]}: ${e?.message || 'erro ao convidar'}`); }
-      }
       setModalGrupo(false);
       if (falhas.length) Alert.alert('Alguns convites não foram enviados', falhas.join('\n'));
       navigation.navigate('GrupoChat', { grupoId: id, uid: meuUid });
@@ -310,43 +297,6 @@ export default function Match({ navigation, route }: any) {
       setCriandoGrupo(false);
     }
   };
-
-  // ── Relação com cada pessoa (solicitações enviadas + recebidas) ──
-  useEffect(() => {
-    if (!meuUid) return;
-    const qEnv = query(collection(db, 'match_solicitacoes'), where('deUid',   '==', meuUid));
-    const qRec = query(collection(db, 'match_solicitacoes'), where('paraUid', '==', meuUid));
-
-    let envDocs: any[] | null = null;
-    let recDocs: any[] | null = null;
-
-    const recalcular = () => {
-      if (!envDocs || !recDocs) return;
-      const mapa = new Map<string, Relacao>();
-      const rel = (uid: string) => {
-        if (!mapa.has(uid)) mapa.set(uid, { aceito: false, pendenteEnviada: null, pendenteRecebida: null, recusadoEm: 0 });
-        return mapa.get(uid)!;
-      };
-      const processar = (d: any, outroUid: string, enviada: boolean) => {
-        if (!outroUid) return;
-        const sol = d.data();
-        const r = rel(outroUid);
-        if (sol.status === 'aceito') r.aceito = true;
-        else if (sol.status === 'pendente') {
-          if (enviada) r.pendenteEnviada = d.id; else r.pendenteRecebida = d.id;
-        } else if (sol.status === 'recusado') r.recusadoEm = Math.max(r.recusadoEm, tsMs(sol.criadoEm));
-      };
-      envDocs.forEach(d => processar(d, d.data().paraUid, true));
-      recDocs.forEach(d => processar(d, d.data().deUid, false));
-      setRelacoes(mapa);
-      setSolicitacoesBrutas(recDocs.filter(d => d.data().status === 'pendente').map(d => ({ id: d.id, ...d.data() })));
-      setRelacoesCarregadas(true);
-    };
-
-    const u1 = onSnapshot(qEnv, snap => { envDocs = snap.docs; recalcular(); });
-    const u2 = onSnapshot(qRec, snap => { recDocs = snap.docs; recalcular(); });
-    return () => { u1(); u2(); };
-  }, [meuUid]);
 
   // ── Carrega candidatos quando filtro muda ──
   useEffect(() => {
@@ -364,66 +314,15 @@ export default function Match({ navigation, route }: any) {
       if (!atual || tsMs(sol.criadoEm) > tsMs(atual.criadoEm)) porRemetente.set(sol.deUid, sol);
     });
     return Array.from(porRemetente.values())
-      .map(sol => ({ ...sol, remetente: perfisRemetentes[sol.deUid] }))
-      .filter(sol => sol.remetente)
       .sort((x, y) => tsMs(y.criadoEm) - tsMs(x.criadoEm));
   }, [solicitacoesBrutas, relacoes, perfisRemetentes, respondidas]);
-
-  useEffect(() => {
-    const faltando = [...new Set(solicitacoesBrutas.map(sol => sol.deUid))].filter(uid => !perfisRemetentes[uid]);
-    if (faltando.length === 0) return;
-    Promise.all(faltando.map(async uid => {
-      const snap = await getDoc(doc(db, 'usuarios', uid));
-      return [uid, snap.exists() ? snap.data() : null] as const;
-    })).then(pares => setPerfisRemetentes(prev => {
-      const novo = { ...prev };
-      pares.forEach(([uid, dados]) => { if (dados) novo[uid] = dados; });
-      return novo;
-    })).catch(() => {});
-  }, [solicitacoesBrutas]);
-
-  // ── Ouve matches confirmados ──
-  useEffect(() => {
-    if (!meuUid) return;
-    const q = query(
-      collection(db, 'match_solicitacoes'),
-      where('status',  '==', 'aceito'),
-      where('membros', 'array-contains', meuUid)
-    );
-    const unsub = onSnapshot(q, async snap => {
-      const parVistos = new Map<string, any>();
-      const solicitacoesPorPar = new Map<string, any[]>();
-      snap.docs.forEach(d => {
-        const outro = d.data().membros?.find((id: string) => id !== meuUid);
-        if (outro) solicitacoesPorPar.set(outro, [...(solicitacoesPorPar.get(outro) || []), d.data()]);
-      });
-      await Promise.all(snap.docs.map(async d => {
-        const data     = d.data();
-        const outroUid = data.membros?.find((id: string) => id !== meuUid);
-        if (!outroUid) return;
-        const oSnap = await getDoc(doc(db, 'usuarios', outroUid));
-        if (!oSnap.exists()) return;
-
-        const jaExiste = parVistos.get(outroUid);
-        const ts = data.criadoEm?.seconds ?? 0;
-        if (!jaExiste || ts > (jaExiste._ts ?? 0)) {
-          parVistos.set(outroUid, {
-            id: d.id, ...data, _ts: ts,
-            outro: { ...oSnap.data(), uid: outroUid },
-            souAluno: alunoDoElo(solicitacoesPorPar.get(outroUid) || []) === meuUid,
-          });
-        }
-      }));
-      setMatches(Array.from(parVistos.values()));
-    });
-    return () => unsub();
-  }, [meuUid]);
 
   const carregarCandidatos = async () => {
     setCarregando(true);
     try {
-      const snap = await getDocs(collection(db, 'usuarios'));
-      setCandidatosBrutos(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      // o servidor já tira: eu, quem tem elo/pedido comigo, quem me recusou há < 15 dias e quem se escondeu
+      const lista = await descobrir(materiasFiltro);
+      setCandidatosBrutos(lista.map(u => ({ ...usuarioLegado(u), turma: u.serie ? `${u.serie}º ano` : '', status: 1 })));
     } catch (e) { console.log(e); }
     finally { setCarregando(false); }
   };
@@ -446,50 +345,15 @@ export default function Match({ navigation, route }: any) {
     }).sort((a: any, b: any) => materiasQueEnsina(b).length - materiasQueEnsina(a).length);
   }, [candidatosBrutos, relacoes, pulados, materiasFiltro, meuUid]);
 
-  const criarConversaDoMatch = async (outroUid: string) => {
-    if (!meuUid) return;
-    const conversaId = [meuUid, outroUid].sort().join('_');
-    const [meuSnap, outroSnap] = await Promise.all([
-      getDoc(doc(db, 'usuarios', meuUid)),
-      getDoc(doc(db, 'usuarios', outroUid)),
-    ]);
-    const meuData: any   = meuSnap.exists()  ? meuSnap.data()  : {};
-    const outroData: any = outroSnap.exists() ? outroSnap.data() : {};
-    await setDoc(doc(db, 'conversas', conversaId), {
-      membros: [meuUid, outroUid],
-      ultimaMensagem: 'Vocês criaram um elo!',
-      data_postagem: serverTimestamp(),
-      quemEnviou: outroUid, visto: false, isMatch: true,
-      dadosMembros: {
-        [meuUid]:   { nome: meuData.nome_completo   || 'Usuário', foto: meuData.foto   || null },
-        [outroUid]: { nome: outroData.nome_completo || 'Usuário', foto: outroData.foto || null },
-      },
-    }, { merge: true });
-  };
-
   const responderSolicitacao = async (solId: string, deUid: string, aceitar: boolean) => {
     if (!meuUid) return;
     // A tela mostra só a solicitação mais recente de cada pessoa. Se a pessoa mandou
     // mais de uma, fechar só a visível fazia a antiga aparecer no lugar ("não sai").
-    const ids = new Set<string>([solId, ...solicitacoesBrutas.filter(s => s.deUid === deUid).map(s => s.id)]);
     setRespondidas(prev => new Set(prev).add(deUid));
     try {
-      await Promise.all([...ids].map(id =>
-        updateDoc(doc(db, 'match_solicitacoes', id), { status: aceitar ? 'aceito' : 'recusado' })));
-      if (!aceitar) return;
-
-      // Se eu também tinha mandado pra essa pessoa, fecha a minha junto —
-      // senão ela continuava vendo meu pedido pendente mesmo já sendo match.
-      const minhaPendente = relacoes.get(deUid)?.pendenteEnviada;
-      if (minhaPendente) await updateDoc(doc(db, 'match_solicitacoes', minhaPendente), { status: 'aceito' });
-
-      await criarConversaDoMatch(deUid);
-      dispararPush({
-        destinatarioUid: deUid,
-        titulo: 'Novo elo!',
-        corpo: `${meusDados?.nome_completo || 'Alguém'} aceitou estudar com você. Bora conversar?`,
-        dados: { tipo: 'match_aceito', deUid: meuUid },
-      });
+      // o servidor fecha os outros pedidos da pessoa, cria o elo, a conversa e avisa por push
+      await responderSolicitacaoApi(solId, aceitar);
+      await recarregar();
     } catch (e) {
       console.log(e);
       setRespondidas(prev => { const n = new Set(prev); n.delete(deUid); return n; });
@@ -508,18 +372,10 @@ export default function Match({ navigation, route }: any) {
         await responderSolicitacao(r.pendenteRecebida, paraUid, true);
         return;
       }
-      await addDoc(collection(db, 'match_solicitacoes'), {
-        deUid: meuUid, paraUid,
-        status: 'pendente', membros: [meuUid, paraUid],
-        criadoEm: serverTimestamp(),
-      });
-      dispararPush({
-        destinatarioUid: paraUid,
-        titulo: 'Nova solicitação de elo',
-        corpo: `${meusDados?.nome_completo || 'Alguém'} quer estudar com você!`,
-        dados: { tipo: 'solicitacao_match', deUid: meuUid },
-      });
-    } catch (e) { console.log(e); }
+      await pedirElo(paraUid, materiasFiltro.length === 1 ? materiasFiltro[0] : undefined);   // o servidor avisa a pessoa
+      await recarregar();
+      setCandidatosBrutos(prev => prev.filter(u => u.id !== paraUid));
+    } catch (e: any) { console.log(e); Alert.alert('Não foi possível enviar', e?.message || 'Tente de novo.'); }
     finally { setEnviandoPara(null); }
   };
 
@@ -531,8 +387,9 @@ export default function Match({ navigation, route }: any) {
 
   const pedirApagarConversa = (outroUid: string, nome: string) => {
     if (!meuUid) return;
-    const conversaId = [meuUid, outroUid].sort().join('_');
-    const executar = () => apagarConversaParaMim(conversaId, meuUid).catch(e => console.log('Erro ao apagar conversa:', e));
+    const conversaId = matches.find(m => m.outro?.uid === outroUid)?.conversaId;
+    if (!conversaId) return;
+    const executar = () => apagarConversaParaMim(conversaId).then(recarregar).catch(e => console.log('Erro ao apagar conversa:', e));
     const msg = 'Ela some só pra você. Você continua com o match e, se chegar mensagem nova, ela reaparece.';
     if (Platform.OS === 'web') { if (window.confirm(`Apagar a conversa com ${nome}?\n${msg}`)) executar(); return; }
     Alert.alert(`Apagar a conversa com ${nome}?`, msg, [
@@ -542,7 +399,7 @@ export default function Match({ navigation, route }: any) {
   };
 
   const abrirChat = (outroUid: string, outroNome: string, outraFoto: string, extras: Record<string, any> = {}) => {
-    const conversaId = [meuUid, outroUid].sort().join('_');
+    const conversaId = matches.find(m => m.outro?.uid === outroUid)?.conversaId;
     navigation.navigate('Chat', {
       room: conversaId, meuUid,
       meuNome:   meusDados?.nome_completo,

@@ -135,6 +135,7 @@ export function criarRotasConversas({ db, cfg, enviarPush, tempoReal }) {
               ult.id AS ult_id, ult.tipo AS ult_tipo, ult.conteudo AS ult_conteudo, ult.remetente_id AS ult_remetente,
               ult.criada_em AS ult_em, ult.apagada_para_todos_em AS ult_apagada,
               nl.n AS nao_lidas,
+              (SELECT count(*) FROM conversa_membros x WHERE x.conversa_id = c.id) AS n_membros,
               (SELECT json_build_object('id', e.id, 'finalizado', e.finalizado_em IS NOT NULL, 'souAluno', e.aluno_id = $1)
                  FROM elos e WHERE e.conversa_id = c.id ORDER BY e.criado_em DESC LIMIT 1) AS elo
          FROM conversa_membros cm
@@ -158,6 +159,7 @@ export function criarRotasConversas({ db, cfg, enviarPush, tempoReal }) {
     res.json({
       itens: rows.map(x => ({
         id: x.id, tipo: x.tipo, silenciada: x.silenciada, souAdmin: x.papel === 'admin', naoLidas: Number(x.nao_lidas),
+        membros: Number(x.n_membros),
         nome: x.tipo === 'grupo' ? x.nome : x.outro_nome, fotoId: x.tipo === 'grupo' ? x.foto_id : x.outro_foto,
         outro: x.tipo === 'direta' && x.outro_id ? { id: x.outro_id, nome: x.outro_nome, fotoId: x.outro_foto, online: !!x.outro_online } : null,
         elo: x.elo,

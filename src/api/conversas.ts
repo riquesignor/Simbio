@@ -15,7 +15,7 @@ export interface Mensagem {
 
 export interface ItemConversa {
   id: string; tipo: 'direta' | 'grupo'; nome: string | null; fotoId: string | null;
-  silenciada: boolean; souAdmin: boolean; naoLidas: number;
+  silenciada: boolean; souAdmin: boolean; naoLidas: number; membros: number;
   outro: (PessoaResumo & { online: boolean }) | null;        // só em conversa direta
   elo: { id: string; finalizado: boolean; souAluno: boolean } | null;
   ultimaMensagem: { id: number; tipo: TipoMensagem; remetenteId: string | null; criadaEm: string; apagada: boolean; previa: string | null } | null;
@@ -71,8 +71,8 @@ export const denunciarMensagem = (id: number, motivo: (typeof MOTIVOS_DENUNCIA)[
 // ── grupos ──
 export interface ConviteGrupo { id: string; grupoId: string; grupo: string; de: string; criadoEm: string }
 
-export const criarGrupo = (d: { nome: string; descricao?: string | null; materia?: string | null; convidados?: string[] }) =>
-  requisitar<{ grupoId: string; convitesEnviados: number }>('POST', '/grupos', { corpo: d });
+export const criarGrupo = (d: { nome: string; descricao?: string | null; materia?: string | null; convidados?: string[]; membros?: string[] /* quem tem elo comigo: entra direto */ }) =>
+  requisitar<{ grupoId: string; convitesEnviados: number; adicionados: number }>('POST', '/grupos', { corpo: d });
 export const editarGrupo = (id: string, d: { nome?: string; descricao?: string | null; materia?: string | null; fotoId?: string | null }) =>
   requisitar<void>('PATCH', `/grupos/${id}`, { corpo: d });
 export const convidarParaGrupo = (id: string, paraIds: string[]) =>      // 409 se passar de 8 pessoas

@@ -1,31 +1,59 @@
-import {
-  doc, getDoc, updateDoc, serverTimestamp, collection, query, where, getDocs, writeBatch,
-} from 'firebase/firestore';
-import { db } from '../config/firebaseConfig';
+import { marcarLida, ocultarConversa, limparConversa, urlArquivo, type ItemConversa } from '../api';
 
 // ══════════════════════════════════════════════════════════════════════
-// Leitura e ocultação de conversas (1:1 e grupos), tudo dentro do próprio
-// documento `conversas/{id}`:
-//   leitura.{uid}  -> quando cada participante leu pela última vez
-//   ocultaEm.{uid} -> quando cada participante "apagou" a conversa pra si
-//   limpaEm.{uid}  -> quando cada participante "limpou" a conversa (some o histórico,
-//                     mas a conversa continua na lista)
-// Mensagem nova depois desses horários volta a contar como não lida / reaparece.
+// Leitura e ocultação de conversas — agora quem guarda é o servidor (API).
+// As funções de leitura continuam com os mesmos nomes e recebem um objeto de
+// conversa no formato antigo, montado por `conversaLegada()` a partir da API:
+//   quemEnviou, data_postagem, ultimaMensagem, leitura.{uid}, matchFinalizado...
 // ══════════════════════════════════════════════════════════════════════
 
-// Timestamp do Firestore -> ms. `padrao` cobre o serverTimestamp ainda pendente
-// (null no cache local logo após escrever).
+// Data (Timestamp antigo, número, texto ISO ou Date) -> ms.
 export const msDe = (t: any, padrao = 0): number => {
   if (!t) return padrao;
   if (typeof t === 'number') return t;
+  if (typeof t === 'string') { const n = Date.parse(t); return Number.isNaN(n) ? padrao : n; }
+  if (t instanceof Date) return t.getTime();
   if (typeof t.toMillis === 'function') return t.toMillis();
   if (typeof t.seconds === 'number') return t.seconds * 1000;
   return padrao;
 };
 
-// Última mensagem é de outra pessoa e saiu depois da minha última leitura.
+// Data no formato do Timestamp antigo, para as telas que fazem .toDate() / .seconds
+export const carimbo = (t: any): any => {
+  const ms = msDe(t);
+  return ms ? { seconds: ms / 1000, toDate: () => new Date(ms), toMillis: () => ms } : null;
+};
+
+// Converte um item de listarConversas() para o formato que as telas usam.
+// "Não lida" vem pronta do servidor (naoLidas), então `leitura` é montada para bater com ela.
+export function conversaLegada(c: ItemConversa, meuUid: string): any {
+  const ultima = c.ultimaMensagem;
+  const quando = ultima ? msDe(ultima.criadaEm) : msDe(c.atualizadaEm);
+  return {
+    id: c.id,
+    isGrupo: c.tipo === 'grupo',
+    nome: c.nome,
+    foto: urlArquivo(c.fotoId),
+    membros: new Array(c.membros ?? 0).fill(null),   // a lista só usa a contagem
+    fotoId: c.fotoId,
+    silenciada: c.silenciada,
+    souAdmin: c.souAdmin,
+    naoLidas: c.naoLidas,
+    outro: c.outro,
+    ultimaMensagem: ultima?.previa ?? '',
+    quemEnviou: ultima?.remetenteId ?? null,
+    data_postagem: carimbo(quando),
+    leitura: { [meuUid]: { seconds: c.naoLidas > 0 ? 0 : quando / 1000 + 1 } },
+    matchFinalizado: !!c.elo?.finalizado,
+    elo: c.elo,
+  };
+}
+
+// Última mensagem é de outra pessoa e eu ainda não li.
 export const conversaNaoLida = (conversa: any, uid?: string | null): boolean => {
-  if (!conversa || !uid || !conversa.quemEnviou || conversa.quemEnviou === uid) return false;
+  if (!conversa || !uid) return false;
+  if (typeof conversa.naoLidas === 'number') return conversa.naoLidas > 0;
+  if (!conversa.quemEnviou || conversa.quemEnviou === uid) return false;
   return msDe(conversa.data_postagem, Date.now()) > msDe(conversa.leitura?.[uid]);
 };
 
@@ -33,72 +61,26 @@ export const conversaNaoLida = (conversa: any, uid?: string | null): boolean => 
 export const mensagemLidaPor = (conversa: any, outroUid: string, dataMensagem: any): boolean =>
   msDe(conversa?.leitura?.[outroUid]) >= msDe(dataMensagem, Date.now());
 
+// O servidor já não devolve as conversas que a pessoa apagou; isto cobre o marcador local.
 export const ocultaParaMim = (conversa: any, uid?: string | null): boolean => {
   if (!conversa || !uid || !conversa.ocultaEm?.[uid]) return false;
   return msDe(conversa.data_postagem, Date.now()) <= msDe(conversa.ocultaEm[uid]);
 };
 
-// Até quando as mensagens ficam escondidas pra essa pessoa (apagou ou limpou).
-export const corteDoHistorico = (conversa: any, uid?: string | null): number =>
-  uid ? Math.max(msDe(conversa?.ocultaEm?.[uid]), msDe(conversa?.limpaEm?.[uid])) : 0;
+// O servidor já corta o histórico limpo/apagado; mantido para as telas que ainda chamam.
+export const corteDoHistorico = (_conversa: any, _uid?: string | null): number => 0;
+export const previaLimpa = (_conversa: any, _uid?: string | null): boolean => false;
 
-// A prévia da última mensagem na lista some se a pessoa limpou depois dela.
-export const previaLimpa = (conversa: any, uid?: string | null): boolean =>
-  !!uid && msDe(conversa?.data_postagem, Date.now()) <= msDe(conversa?.limpaEm?.[uid]);
-
-export const marcarComoLida = async (conversaId: string, uid: string) => {
-  try {
-    await updateDoc(doc(db, 'conversas', conversaId), {
-      [`leitura.${uid}`]: serverTimestamp(),
-      visto: true,
-    });
-  } catch (e) {
-    console.log('Erro ao marcar conversa como lida:', e);
-  }
+export const marcarComoLida = async (conversaId: string, _uid?: string) => {
+  try { await marcarLida(conversaId); } catch (e) { console.log('Erro ao marcar conversa como lida:', e); }
 };
 
-// "Apagar conversa": some da minha lista e do meu histórico. Se todos os
-// participantes já apagaram, remove de vez do banco (mensagens são base64 e
-// pesam no Firestore).
-export const apagarConversaParaMim = async (conversaId: string, uid: string): Promise<void> => {
-  const ref = doc(db, 'conversas', conversaId);
-  await updateDoc(ref, { [`ocultaEm.${uid}`]: serverTimestamp() });
-
-  const snap = await getDoc(ref);
-  const dados: any = snap.data();
-  const membros: string[] = dados?.membros || [];
-  const todosApagaram = membros.length > 0 && membros.every(m => !!dados?.ocultaEm?.[m]);
-  if (!todosApagaram) return;
-
-  const msgs = await getDocs(query(collection(db, 'mensagens'), where('conversaId', '==', conversaId)));
-  for (let i = 0; i < msgs.docs.length; i += 400) {
-    const lote = writeBatch(db);
-    msgs.docs.slice(i, i + 400).forEach(d => lote.delete(d.ref));
-    await lote.commit();
-  }
-  // Mantém o documento da conversa (sem mensagens) pra não perder o histórico do
-  // match/XP; só zera o que aparece.
-  await updateDoc(ref, { ultimaMensagem: '' });
+// "Apagar conversa": some da minha lista e do meu histórico; volta se chegar mensagem nova.
+export const apagarConversaParaMim = async (conversaId: string, _uid?: string): Promise<void> => {
+  await ocultarConversa(conversaId);
 };
 
-// "Limpar conversa": esconde todas as mensagens até agora só pra mim; a conversa
-// continua na lista e as mensagens novas aparecem normalmente. Mensagens que
-// TODOS os participantes já limparam/apagaram são removidas do banco.
-export const limparConversaParaMim = async (conversaId: string, uid: string): Promise<void> => {
-  const ref = doc(db, 'conversas', conversaId);
-  await updateDoc(ref, { [`limpaEm.${uid}`]: serverTimestamp() });
-
-  const dados: any = (await getDoc(ref)).data();
-  const membros: string[] = dados?.membros || [];
-  const cortes = membros.map(m => corteDoHistorico(dados, m));
-  if (membros.length === 0 || cortes.some(c => !c)) return;
-  const limite = Math.min(...cortes);
-
-  const msgs = await getDocs(query(collection(db, 'mensagens'), where('conversaId', '==', conversaId)));
-  const velhas = msgs.docs.filter(d => msDe(d.data().data_postagem, Date.now()) <= limite);
-  for (let i = 0; i < velhas.length; i += 400) {
-    const lote = writeBatch(db);
-    velhas.slice(i, i + 400).forEach(d => lote.delete(d.ref));
-    await lote.commit();
-  }
+// "Limpar conversa": esconde as mensagens até agora só pra mim; a conversa continua na lista.
+export const limparConversaParaMim = async (conversaId: string, _uid?: string): Promise<void> => {
+  await limparConversa(conversaId);
 };
