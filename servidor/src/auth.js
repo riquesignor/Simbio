@@ -119,6 +119,14 @@ export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => 
   }
 
   // Web: o refresh token vai num cookie que o JavaScript não lê. Mobile: vai no corpo.
+  // Cookie da sessão no navegador. Em produção a API (onrender.com) e o site ficam em domínios
+  // diferentes, então precisa de SameSite=None + Secure (+ Partitioned, que os navegadores exigem
+  // para cookie de outro site). Continua protegido: o /auth/refresh só aceita o cookie junto com o
+  // cabeçalho X-Simbio-Web, que o navegador só deixa mandar para os sites liberados no CORS.
+  const opcoesCookie = () => cfg.producao
+    ? { httpOnly: true, secure: true, sameSite: 'none', partitioned: true, path: '/auth' }
+    : { httpOnly: true, secure: false, sameSite: 'strict', path: '/auth' };
+
   async function responderSessao(res, usuario, refreshToken, cliente, status = 200) {
     const accessToken = await assinarAcesso(cfg, usuario.id);
     const corpo = { accessToken, expiraEmSegundos: VALIDADE_ACESSO_SEG, usuario: perfil(usuario) };
@@ -126,8 +134,7 @@ export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => 
       corpo.refreshToken = refreshToken;
     } else {
       res.cookie(COOKIE, refreshToken, {
-        httpOnly: true, secure: cfg.producao, sameSite: 'strict', path: '/auth',
-        maxAge: DIAS_SESSAO * 864e5,
+        ...opcoesCookie(), maxAge: DIAS_SESSAO * 864e5,
       });
     }
     res.status(status).json(corpo);
@@ -337,7 +344,7 @@ export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => 
 
     // A transação já foi confirmada (COMMIT) antes de responder
     if (saida.falha) {
-      if (doCookie) res.clearCookie(COOKIE, { path: '/auth' });
+      if (doCookie) res.clearCookie(COOKIE, opcoesCookie());
       return nao();
     }
     return responderSessao(res, saida.usuario, saida.refresh, cliente);
@@ -350,7 +357,7 @@ export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => 
     if (token) {
       await db.query(`UPDATE sessoes SET revogada_em = now() WHERE token_hash = $1 AND revogada_em IS NULL`, [hashToken(token)]);
     }
-    res.clearCookie(COOKIE, { path: '/auth' });
+    res.clearCookie(COOKIE, opcoesCookie());
     res.status(204).end();
   });
 
