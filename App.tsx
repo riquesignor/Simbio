@@ -3,10 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { View, ActivityIndicator, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
-import { doc, getDoc } from 'firebase/firestore';
-import { db, auth } from './src/config/firebaseConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { USAR_API } from './src/api/config';
 import { restaurarSessao } from './src/api/auth';
 import { tempoReal } from './src/api/tempoReal';
 import { AppSettingsProvider } from './src/contexts/AppSettingsContext';
@@ -104,36 +101,16 @@ export default function App() {
   useEffect(() => {
     const verificarSessao = async () => {
       try {
-        if (USAR_API) {
-          // API nova: renova a sessão com o refresh token guardado no aparelho (ou cookie, na web)
-          const usuario = await restaurarSessao();
-          if (usuario?.status === 'ativo') {
-            await AsyncStorage.setItem('uid', usuario.id);
-            tempoReal.conectar();
-            setInitialUid(usuario.id);
-            setInitialRoute('Index');
-            return;
-          }
-          await AsyncStorage.removeItem('uid');
-          setInitialRoute('Boasvindas');
+        // renova a sessão com o refresh token guardado no aparelho (ou cookie, na web)
+        const usuario = await restaurarSessao();
+        if (usuario?.status === 'ativo') {
+          await AsyncStorage.setItem('uid', usuario.id);
+          tempoReal.conectar();
+          setInitialUid(usuario.id);
+          setInitialRoute('Index');
           return;
         }
-        const uid = await AsyncStorage.getItem('uid');
-        if (uid) {
-          // A sessão do app (uid salvo) só vale junto com a do Firebase Auth:
-          // sem ela não há token pra chamar o backend de push e o Firestore
-          // pode recusar escritas. Sessões antigas (de antes da persistência
-          // do Auth) caem aqui e pedem login de novo uma única vez.
-          await auth.authStateReady();
-          const docSnap = auth.currentUser?.uid === uid ? await getDoc(doc(db, 'usuarios', uid)) : null;
-          if (docSnap?.exists() && docSnap.data().status === 1) {
-            setInitialUid(uid);
-            setInitialRoute('Index');
-            return;
-          }
-          await AsyncStorage.removeItem('uid');
-          if (auth.currentUser) await auth.signOut();
-        }
+        await AsyncStorage.removeItem('uid');
       } catch (e) {
         console.log('Erro ao recuperar sessão:', e);
       }

@@ -13,4 +13,4 @@ export { tempoReal } from './tempoReal';
 export type { EventoTempoReal } from './tempoReal';
 export { requisitar, ErroApi } from './cliente';
 export type { CampoInvalido } from './cliente';
-export { API_URL, USAR_API } from './config';
+export { API_URL } from './config';

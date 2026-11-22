@@ -93,7 +93,7 @@ const COLUNAS_PERFIL = `id, email, email_verificado_em, nome_completo, ra, serie
 // pendente até um administrador aprovar (ninguém vira admin sozinho).
 const ehDominio = (emailDoUsuario, dominios) => dominios.some(d => emailDoUsuario.endsWith(`@${d}`));
 
-export function criarRotasAuth({ db, cfg, enviarEmail, limites }) {
+export function criarRotasAuth({ db, cfg, enviarEmail, enviarPush = async () => {}, limites }) {
   const r = Router();
 
   // ── limites de tentativas ──
@@ -239,9 +239,18 @@ export function criarRotasAuth({ db, cfg, enviarEmail, limites }) {
       await c.query(`UPDATE usuarios SET email_verificado_em = coalesce(email_verificado_em, now()) WHERE id = $1`, [u.id]);
       const ativou = await ativarSePuder(c, u);
       await auditar(c, u.id, 'email_verificado', req, { ativou });
-      return { ativou };
+      return { ativou, nome: u.nome_completo, aguardando: !ativou && u.status === 'pendente' };
     });
     if (!resultado) return falhar(400, { erro: 'token_invalido', mensagem: 'Link inválido ou expirado.' }, 'Este link expirou ou já foi usado.');
+
+    // conta de funcionário confirmou o e-mail: avisa os administradores para aprovar
+    if (resultado.aguardando) {
+      const admins = (await db.query(`SELECT id FROM usuarios WHERE tipo = 'Administrador' AND status = 'ativo' AND excluido_em IS NULL`)).rows;
+      for (const a of admins) {
+        await enviarPush({ usuarioId: a.id, tipo: 'admin_nova_conta', titulo: 'Conta aguardando aprovação',
+          corpo: `${resultado.nome} confirmou o e-mail e aguarda aprovação.`, tag: 'admin_nova_conta' }).catch(() => {});
+      }
+    }
 
     const mensagem = resultado.ativou
       ? 'E-mail confirmado. Sua conta está ativa.'

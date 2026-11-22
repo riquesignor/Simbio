@@ -25,11 +25,12 @@ describe('Administração', () => {
   });
 
   it('aprovar funcionário exige escolher o tipo; depois ele entra', async () => {
-    const admin = await tornar(amb, await criarAlunoAtivo(amb), 'Administrador');
+    const admin = await comAparelho(await tornar(amb, await criarAlunoAtivo(amb), 'Administrador'));
     const email = `prof.${Date.now()}@anchieta.br`;
     assert.equal((await amb.http('POST', '/auth/cadastro', { corpo: { nome: 'Professora Teste', email, senha: SENHA, aceiteTermos: true } })).status, 201);
     await amb.http('POST', '/auth/verificar-email', { corpo: { token: amb.tokenDoEmail(email) } });
     assert.equal((await entrar(email)).json.erro, 'aguardando_aprovacao');
+    assert.ok(amb.envios.some(e => e.msg.titulo === 'Conta aguardando aprovação'), 'admins avisados');
 
     const achado = (await pedir(admin, 'GET', `/admin/usuarios?busca=${encodeURIComponent(email)}`)).json.itens[0];
     assert.equal(achado.status, 'pendente');

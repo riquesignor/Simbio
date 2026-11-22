@@ -60,7 +60,7 @@ export function criarApp({ cfg, db, enviarEmail, armazenamento, enviarPush, temp
     catch { res.status(503).json({ ok: false }); }
   });
 
-  app.use('/auth', criarRotasAuth({ db, cfg, enviarEmail, limites: lim }));
+  app.use('/auth', criarRotasAuth({ db, cfg, enviarEmail, enviarPush, limites: lim }));
   app.use('/', criarRotasEu({ db, cfg }));
   app.use('/', criarRotasDispositivos({ db, cfg }));
   app.use('/', criarRotasArquivos({ db, cfg, armazenamento, limites: lim }));

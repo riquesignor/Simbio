@@ -26,6 +26,7 @@ export const PREFERENCIA_POR_TIPO = {
   checkin: 'notif_diario',
   resumo_curtida: 'notif_geral',
   resumo_comentario: 'notif_geral',
+  admin_nova_conta: 'notif_geral',
 };
 
 // Só estes códigos significam "este aparelho não existe mais". Outros erros

@@ -4,11 +4,7 @@ import {
   SafeAreaView, ScrollView, KeyboardAvoidingView,
   Platform, ActivityIndicator, Modal
 } from 'react-native';
-import { db, auth } from '../config/firebaseConfig';
-import { signOut, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
-import { collection, query, where, getDocs, updateDoc, doc, getDoc } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { USAR_API } from '../api/config';
 import { entrar, esqueciSenha, ErroApi } from '../api';
 import { tempoReal } from '../api/tempoReal';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,8 +33,8 @@ export default function Login({ navigation }: any) {
   const handleLogin = async () => {
     if (!email || !senha) { setMsgAviso('Preencha e-mail e senha!'); return; }
     setLoading(true);
-    if (USAR_API) {
-      // API nova: o servidor confere senha, e-mail confirmado, aprovação e suspensão,
+    {
+      // o servidor confere senha, e-mail confirmado, aprovação e suspensão,
       // e devolve a mensagem pronta para mostrar (ErroApi.message).
       try {
         const usuario = await entrar(email.trim().toLowerCase(), senha);
@@ -50,59 +46,6 @@ export default function Login({ navigation }: any) {
       } finally {
         setLoading(false);
       }
-      return;
-    }
-    try {
-      // 1. Autenticar com Firebase Auth
-      const userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), senha);
-      const user = userCredential.user;
-      const uid = user.uid;
-
-      // 2. Buscar dados do usuário no Firestore
-      const userDocRef = doc(db, 'usuarios', uid);
-      const userDocSnap = await getDoc(userDocRef);
-
-      if (!userDocSnap.exists()) {
-        setMsgAviso('Dados do usuário não encontrados.');
-        await signOut(auth);
-        return;
-      }
-
-      const userData = userDocSnap.data();
-
-      // 3. Verificar status da conta
-      if (userData.status === 2) {
-        setMsgAviso('Conta desativada, entre em contato com a coordenação.');
-        await signOut(auth);
-        return;
-      }
-
-      // Conta criada mas e-mail ainda não confirmado na hora do cadastro:
-      // se já confirmou, libera (status 1) — é o que mantém a sessão ao reabrir.
-      if (userData.status === 0) {
-        await user.reload();
-        if (user.emailVerified) await updateDoc(userDocRef, { status: 1 });
-      }
-
-      // 4. Guardar UID e navegar
-      await AsyncStorage.setItem('uid', uid);
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Index', params: { uid } }],
-      });
-    } catch (err: any) {
-      if (err.code === 'auth/user-not-found') {
-        setMsgAviso('Usuário não encontrado.');
-      } else if (err.code === 'auth/wrong-password') {
-        setMsgAviso('E-mail ou senha incorretos.');
-      } else if (err.code === 'auth/invalid-credential') {
-        setMsgAviso('E-mail ou senha incorretos.');
-      } else {
-        setMsgAviso('Erro ao conectar. Tente novamente.');
-      }
-      console.error('Erro de login:', err);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -113,8 +56,7 @@ export default function Login({ navigation }: any) {
     }
     setLoadingReset(true);
     try {
-      if (USAR_API) await esqueciSenha(emailReset.trim().toLowerCase());   // responde igual exista ou não o e-mail
-      else await sendPasswordResetEmail(auth, emailReset.trim());
+      await esqueciSenha(emailReset.trim().toLowerCase());   // responde igual exista ou não o e-mail
       setMsgAviso('Email de redefinição enviado!');
       setModalReset(false);
       setEmailReset('');

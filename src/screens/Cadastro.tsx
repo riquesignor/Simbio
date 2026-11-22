@@ -7,12 +7,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { auth, db } from '../config/firebaseConfig';
-import { createUserWithEmailAndPassword, sendEmailVerification, signOut } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
 import { CORES_SYMBIUS } from './Boasvindas';
-import { notificarAdmins } from '../services/pushNotificationsService';
-import { USAR_API } from '../api/config';
 import { cadastrar, ErroApi } from '../api';
 import { F } from '../constants/theme';
 
@@ -89,7 +84,7 @@ export default function Cadastro({ navigation, route }: any) {
     if (!perfilTipo) { setToastMsg('E-mail institucional inválido.'); return; }
     if (!nome || !email || !senha || !confirmaSenha) { setToastMsg('Preencha todos os campos obrigatórios.'); return; }
     if (perfilTipo === 'Aluno' && (!serie || !indicacao)) { setToastMsg('Selecione série e turma.'); return; }
-    if (senha.length < 6) { setToastMsg('A senha precisa ter pelo menos 6 caracteres.'); return; }
+    if (senha.length < 8) { setToastMsg('A senha precisa ter pelo menos 8 caracteres.'); return; }
     if (senha !== confirmaSenha) { setToastMsg('As senhas não coincidem.'); return; }
 
     setLoading(true);
@@ -103,8 +98,8 @@ export default function Cadastro({ navigation, route }: any) {
       turmaFormatada = `${numeroSerie} - ${curso} - ${letra}`;
     }
 
-    if (USAR_API) {
-      // API nova: tipo e status quem decide é o servidor (pelo domínio do e-mail);
+    {
+      // tipo e status quem decide é o servidor (pelo domínio do e-mail);
       // ele mesmo manda o link de confirmação. Senha: mínimo 8 caracteres.
       try {
         const aluno = perfilTipo === 'Aluno';
@@ -127,57 +122,6 @@ export default function Cadastro({ navigation, route }: any) {
         setLoading(false);
         setToastMsg(err instanceof ErroApi ? err.message : 'Erro ao cadastrar. Tente novamente.');
       }
-      return;
-    }
-
-    try {
-      const emailNormalizado = email.trim().toLowerCase();
-      const userCredential = await createUserWithEmailAndPassword(auth, emailNormalizado, senha);
-      const user = userCredential.user;
-      await sendEmailVerification(user);
-
-      const identificador = perfilTipo === 'Aluno' ? (ra || emailNormalizado) : emailNormalizado;
-
-      await setDoc(doc(db, 'usuarios', user.uid), {
-        uid: user.uid,
-        nome_completo: nome.trim(),
-        email_escolar: emailNormalizado,
-        ra: ra || 'N/A',
-        identificador,
-        turma: turmaFormatada,
-        tipo: perfilTipo,
-        status: 0, // 0 = aguardando verificação de email
-        data_criacao: new Date().toISOString(),
-        posso_ensinar: [],
-        quer_aprender: [],
-        papel_comunidade: papel,
-        foto_url: '',
-        bio: '',
-        medalhas_visiveis: [],
-        ajudas: 0,
-        statusOnline: false,
-        visibilidade: true,
-      });
-
-      // Ainda logado aqui (createUser loga sozinho), então dá pra chamar o backend.
-      await notificarAdmins('nova_conta');
-
-      // createUser já deixa a pessoa logada; o acesso de verdade é pelo Login.
-      await signOut(auth);
-
-      setLoading(false);
-      setPopupOk(true);
-      setTimeout(() => {
-        setPopupOk(false);
-        navigation.navigate('Login');
-      }, 1800);
-    } catch (error: any) {
-      setLoading(false);
-      console.error('Erro ao cadastrar:', error);
-      if (error.code === 'auth/email-already-in-use') setToastMsg('Este e-mail já está registrado.');
-      else if (error.code === 'auth/weak-password') setToastMsg('Senha fraca. Use pelo menos 6 caracteres.');
-      else if (error.code === 'auth/invalid-email') setToastMsg('E-mail inválido.');
-      else setToastMsg('Erro ao cadastrar. Tente novamente.');
     }
   };
 

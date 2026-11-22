@@ -5,7 +5,6 @@ import {
   Image, ScrollView, Alert, ActivityIndicator, Modal, StatusBar,
 } from 'react-native';
 import { publicarPost, editarPost, apagarPost, enviarBase64, ErroApi } from '../api';
-import { gerarIdLegivel } from '../utils/firestoreIds';
 import { MaterialIcons, Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
