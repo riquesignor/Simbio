@@ -42,6 +42,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function criarRotasArquivos({ db, cfg, armazenamento, limites }) {
   const r = Router();
   const login = exigirLogin({ db, cfg });
+  const loginParaBaixar = exigirLogin({ db, cfg, aceitarNaUrl: true });
   const limiteUpload = rateLimit({
     windowMs: limites.upload.windowMs, limit: limites.upload.max, standardHeaders: true, legacyHeaders: false,
     keyGenerator: (req) => req.usuario.id,
@@ -50,8 +51,11 @@ export function criarRotasArquivos({ db, cfg, armazenamento, limites }) {
   });
 
   // O login vem ANTES de ler o corpo: quem não está logado não consegue nem mandar 25 MB
-  r.post('/arquivos', login, limiteUpload, express.raw({ type: () => true, limit: LIMITE_BYTES }), async (req, res) => {
-    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  r.post('/arquivos', login, limiteUpload, express.raw({ type: () => true, limit: Math.ceil(LIMITE_BYTES * 1.37) + 16 }), async (req, res) => {
+    // Corpo = os bytes. Ou, com Content-Type application/x-simbio-base64, o texto em base64
+    // (é o que o seletor de imagens do app entrega, e funciona igual no celular e no navegador).
+    let bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (req.is('application/x-simbio-base64')) bytes = Buffer.from(bytes.toString('ascii').replace(/^data:[^,]*,/, ''), 'base64');
     const v = validarArquivo(bytes);
     if (v.erro) {
       return res.status(v.erro.endsWith('grande_demais') ? 413 : 400).json({ erro: v.erro, mensagem: MENSAGENS[v.erro] });
@@ -72,7 +76,7 @@ export function criarRotasArquivos({ db, cfg, armazenamento, limites }) {
     res.status(201).json({ id, mime: v.mime, tamanho: bytes.length });
   });
 
-  r.get('/arquivos/:id', login, async (req, res) => {
+  r.get('/arquivos/:id', loginParaBaixar, async (req, res) => {
     const naoEncontrado = () => res.status(404).json({ erro: 'nao_encontrado' });   // 404 também quando não pode ver
     if (!UUID.test(req.params.id)) return naoEncontrado();
 

@@ -5,8 +5,8 @@ import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView,
   SafeAreaView, StatusBar, ActivityIndicator, Image, Animated
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import { doc, getDoc, getDocs, collection, onSnapshot } from 'firebase/firestore';
+import { verPerfil } from '../api';
+import { usuarioLegado } from '../api/legado';
 import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polygon, Line, Text as SvgText } from 'react-native-svg';
@@ -147,35 +147,24 @@ export default function PerfilPublico({ navigation, route }: any) {
   const [loading,  setLoading]  = useState(true);
   const [online,   setOnline]   = useState(false);
 
-  // ── Carrega o perfil da pessoa (tempo real, pra status online atualizar) ──
+  // ── Carrega o perfil da pessoa (o servidor já aplica a visibilidade dela).
+  //    Recarrega a cada 30 s para o "online" ficar em dia. ──
   useEffect(() => {
     if (!uidPerfil) { setLoading(false); return; }
-    const unsub = onSnapshot(doc(db, 'usuarios', uidPerfil), (snap) => {
-      if (snap.exists()) {
-        const dados: any = { uid: snap.id, ...snap.data() };
+    let ativo = true;
+    const carregar = () => verPerfil(uidPerfil)
+      .then(p => {
+        if (!ativo) return;
+        const dados = usuarioLegado(p);
         setUsuario(dados);
-        // Online só conta se a pessoa permite mostrar (statusOnline !== false)
-        setOnline(dados.online === true && dados.statusOnline !== false);
-      }
-      setLoading(false);
-    }, () => setLoading(false));
-    return () => unsub();
-  }, [uidPerfil]);
-
-  // ── Medalhas visíveis ──
-  useEffect(() => {
-    if (!uidPerfil) return;
-    (async () => {
-      try {
-        const userSnap = await getDoc(doc(db, 'usuarios', uidPerfil));
-        if (!userSnap.exists()) return;
-        const idsVisiveis: string[] = userSnap.data()?.medalhas_visiveis || [];
-        if (idsVisiveis.length === 0) { setMedalhas([]); return; }
-        const snapAll = await getDocs(collection(db, 'medalhas'));
-        const todas = snapAll.docs.map(d => ({ id: d.id, ...d.data() }));
-        setMedalhas(todas.filter((m: any) => idsVisiveis.includes(m.id)));
-      } catch (e) { console.log('Erro medalhas:', e); }
-    })();
+        setMedalhas(dados.medalhas);
+        setOnline(p.online === true);       // já vem falso se a pessoa esconde o status
+      })
+      .catch(() => {})
+      .finally(() => { if (ativo) setLoading(false); });
+    carregar();
+    const id = setInterval(carregar, 30000);
+    return () => { ativo = false; clearInterval(id); };
   }, [uidPerfil]);
 
   // ── Radar (mesma lógica do Perfil pessoal) ──

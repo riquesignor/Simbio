@@ -6,18 +6,18 @@ import {
 } from 'react-native';
 import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { db, auth } from '../config/firebaseConfig';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  doc, getDoc, getDocs, collection, query, where, orderBy, onSnapshot,
-  updateDoc, increment, arrayUnion, writeBatch,
-} from 'firebase/firestore';
+  eu, meuXp, fazerCheckin, listarElos, listarConversas, listarPosts, postsEmLote, marcarPostLido,
+  listarEventos, listarLembretes, tempoReal,
+} from '../api';
+import { usuarioLegado, postLegado } from '../api/legado';
 import { confirmar } from '../utils/confirmar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { calcularNivel, calcularProgressoXp, GAMIFICATION_CONFIG } from '../utils/gamification';
-import { awardDailyCheckIn, CheckInResult, LevelUpInfo, diaEscolar } from '../services/gamificationService';
+import { CheckInResult, LevelUpInfo, diaEscolar } from '../services/gamificationService';
 import { useNotificacao } from '../contexts/NotificacaoProvider';
 import { NIVEL_NUMERO } from '../constants/temaSymbius';
 import { useAppSettings } from '../contexts/AppSettingsContext';
@@ -26,7 +26,6 @@ import { CORES_SYMBIUS } from './Boasvindas';
 import NivelUpSymbiusModal from '../components/NivelUpSymbiusModal';
 import AnimalImagem from '../components/AnimalImagem';
 import SymbiusTabBar from '../components/SymbiusTabBar';
-import { ocultaParaMim } from '../utils/conversas';
 
 // ══════════════════════════════════════════════════════════════════════
 // Home ("Symbius"), ligada ao back-end atual (mesma coleção `usuarios`, mesmo
@@ -137,42 +136,33 @@ export default function Index({ navigation, route }: any) {
 
   // ── Vínculos (matches aceitos): mesma consulta e mesmo filtro do Match.tsx ──
   const [vinculos, setVinculos] = useState<any[]>([]);
+  const carregarVinculos = useCallback(async () => {
+    try {
+      // elo finalizado fica no histórico; só some se a pessoa apagou a conversa
+      const [elos, conversas] = await Promise.all([listarElos(), listarConversas()]);
+      const visiveis = new Set(conversas.map(c => c.id));
+      const porPessoa = new Map<string, any>();
+      for (const e of elos) {
+        if (!e.conversaId || !visiveis.has(e.conversaId)) continue;
+        const ts = new Date(e.criadoEm).getTime();
+        const existente = porPessoa.get(e.outro.id);
+        if (!existente || ts > existente._ts) {
+          porPessoa.set(e.outro.id, { id: e.id, _ts: ts, conversaId: e.conversaId, outro: usuarioLegado(e.outro) });
+        }
+      }
+      setVinculos([...porPessoa.values()].sort((a, b) => b._ts - a._ts));
+    } catch {}
+  }, []);
   useEffect(() => {
     if (!uid) return;
-    let ativo = true;
-    const q = query(
-      collection(db, 'match_solicitacoes'),
-      where('status', '==', 'aceito'),
-      where('membros', 'array-contains', uid),
-    );
-    const unsub = onSnapshot(q, async (snap) => {
-      const porPessoa = new Map<string, any>();
-      await Promise.all(snap.docs.map(async d => {
-        try {
-          const data = d.data();
-          const outroUid = data.membros?.find((id: string) => id !== uid);
-          if (!outroUid) return;
-          const oSnap = await getDoc(doc(db, 'usuarios', outroUid));
-          if (!oSnap.exists()) return;
-          // Match finalizado fica no histórico; só some se a pessoa apagou a conversa
-          const cSnap = await getDoc(doc(db, 'conversas', [uid, outroUid].sort().join('_')));
-          if (cSnap.exists() && ocultaParaMim(cSnap.data(), uid)) return;
-          const ts = data.criadoEm?.seconds ?? 0;
-          const existente = porPessoa.get(outroUid);
-          if (!existente || ts > existente._ts) {
-            porPessoa.set(outroUid, { id: d.id, _ts: ts, outro: { ...oSnap.data(), uid: outroUid } });
-          }
-        } catch {}
-      }));
-      if (ativo) setVinculos([...porPessoa.values()].sort((a, b) => b._ts - a._ts));
-    }, () => {});
-    return () => { ativo = false; unsub(); };
+    carregarVinculos();
+    return tempoReal.ouvir(ev => { if (ev.tipo === 'conversas' || ev.tipo === 'elo_finalizado') carregarVinculos(); });
   }, [uid]);
 
   const abrirChat = (v: any) => {
     if (!uid) return;
     navigation.navigate('Chat', {
-      room: [uid, v.outro.uid].sort().join('_'),
+      room: v.conversaId,
       meuUid: uid,
       meuNome: userData?.nome_completo,
       minhaFoto: userData?.foto || null,
@@ -185,7 +175,7 @@ export default function Index({ navigation, route }: any) {
   // Quem está logado: parâmetro da rota, senão sessão salva, senão o Auth.
   // Voltar pra Home por outra tela pode chegar sem o parâmetro.
   const resolverUid = useCallback(async (): Promise<string | null> => {
-    const atual = uid || route?.params?.uid || (await AsyncStorage.getItem('uid').catch(() => null)) || auth.currentUser?.uid || null;
+    const atual = uid || route?.params?.uid || (await AsyncStorage.getItem('uid').catch(() => null)) || null;
     if (atual && atual !== uid) setUid(atual);
     return atual;
   }, [uid, route?.params?.uid]);
@@ -194,8 +184,8 @@ export default function Index({ navigation, route }: any) {
     try {
       const uidAtual = await resolverUid();
       if (!uidAtual) { setLoading(false); return; }
-      const snap = await getDoc(doc(db, 'usuarios', uidAtual));
-      if (snap.exists()) setUserData(snap.data());
+      const [u, x] = await Promise.all([eu(), meuXp()]);
+      setUserData({ ...usuarioLegado(u), ultimo_checkin_dia: x.checkinFeitoHoje ? diaEscolar() : null });
     } catch (e) {
       console.log('Erro ao carregar Home:', e);
     } finally {
@@ -203,16 +193,8 @@ export default function Index({ navigation, route }: any) {
     }
   }, [resolverUid]);
 
-  // Perfil ao vivo: o nome/XP/foto aparecem assim que chegam e se atualizam sozinhos
-  // (antes era uma leitura única que, se falhasse, deixava "Olá, colega" até puxar a tela).
-  useEffect(() => {
-    if (!uid) { carregar(); return; }
-    const unsub = onSnapshot(doc(db, 'usuarios', uid), (snap) => {
-      if (snap.exists()) setUserData(snap.data());
-      setLoading(false);
-    }, () => { carregar(); });
-    return () => unsub();
-  }, [uid]);
+  // Perfil: carrega ao abrir e toda vez que a tela volta a ficar visível (useFocusEffect abaixo)
+  useEffect(() => { carregar(); }, [uid]);
 
   // Toda vez que a Home volta a ficar visível: garante os dados e refaz os avisos da agenda
   useFocusEffect(useCallback(() => {
@@ -221,21 +203,18 @@ export default function Index({ navigation, route }: any) {
   }, [carregar]));
 
   // Puxar a tela pra baixo: recarrega perfil/XP e refaz a lista de avisos da agenda
-  // (os posts do mural já são ao vivo, via onSnapshot).
   const atualizarTela = async () => {
     setAtualizando(true);
     setTickAtualizar(t => t + 1);
-    await carregar();
+    await Promise.all([carregar(), carregarPosts(), carregarVinculos()]);
     setTimeout(() => setAtualizando(false), 500);
   };
 
-  useEffect(() => {
-    const q = query(collection(db, 'posts'), orderBy('data_publicacao', 'desc'));
-    const unsub = onSnapshot(q, (snap) => {
-      setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, () => {});
-    return () => unsub();
+  // Mural: a equipe recebe também os ocultos (o servidor ignora o pedido para alunos)
+  const carregarPosts = useCallback(async () => {
+    try { setPosts((await listarPosts(true)).map(postLegado)); } catch {}
   }, []);
+  useEffect(() => { carregarPosts(); }, [tickAtualizar]);
 
   // Carrega IDs de notificações de agenda já descartadas
   useEffect(() => {
@@ -258,35 +237,23 @@ export default function Index({ navigation, route }: any) {
         };
         const notifs: any[] = [];
 
-        const ehAdmin = userData?.tipo?.toLowerCase() === 'administrador';
-        const numSerie = (userData?.turma || '').match(/^(\d+)/)?.[1];
-        const serie = numSerie ? `${numSerie}º` : null;
-        await Promise.all(SUBS_AGENDA.map(async ({ sub, rotulo, icon }) => {
-          if (!ehAdmin && !serie) return;
-          try {
-            const ref = collection(db, 'eventos_admin', 'tipos', sub);
-            const snap = await getDocs(ehAdmin ? ref : query(ref, where('series', 'array-contains', serie)));
-            snap.forEach(d => {
-              const ev: any = d.data();
-              if (!ev.data) return;
-              const dias = diasAte(ev.data);
-              if (dias >= 0 && dias <= 7) notifs.push({ id: d.id, tipo: 'evento', rotulo, titulo: ev.titulo, data: ev.data, dias, icon });
-            });
-          } catch {}
-        }));
-
-        const raLimpo = userData?.ra?.replace(/[\/\\]/g, '');
-        const raValido = raLimpo && raLimpo !== 'N/A' && raLimpo.length > 0;
-        try {
-          const snapL = await getDocs(collection(db, 'lembretes', raValido ? raLimpo : uid, 'lembretes'));
-          snapL.forEach(d => {
-            const l: any = d.data();
-            if (!l.data) return;
-            const dias = diasAte(l.data);
-            if (dias < 0) notifs.push({ id: d.id, tipo: 'lembrete_vencido', titulo: l.titulo, data: l.data, dias, icon: 'alert-circle' });
-            else if (dias <= 3) notifs.push({ id: d.id, tipo: 'lembrete_proximo', titulo: l.titulo, data: l.data, dias, icon: 'bookmark' });
-          });
-        } catch {}
+        // o servidor já filtra os eventos pela série da pessoa (admin vê todos)
+        const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const ate = new Date(hoje); ate.setDate(ate.getDate() + 7);
+        const [eventos, lembretes] = await Promise.all([
+          listarEventos({ de: iso(hoje), ate: iso(ate) }).catch(() => []),
+          listarLembretes().catch(() => []),
+        ]);
+        for (const ev of eventos) {
+          const info = SUBS_AGENDA.find(x => x.rotulo === ev.tipo) ?? SUBS_AGENDA[3];
+          const dias = diasAte(ev.data);
+          if (dias >= 0 && dias <= 7) notifs.push({ id: ev.id, tipo: 'evento', rotulo: info.rotulo, titulo: ev.titulo, data: ev.data, dias, icon: info.icon });
+        }
+        for (const l of lembretes) {
+          const dias = diasAte(l.data);
+          if (dias < 0) notifs.push({ id: l.id, tipo: 'lembrete_vencido', titulo: l.titulo, data: l.data, dias, icon: 'alert-circle' });
+          else if (dias <= 3) notifs.push({ id: l.id, tipo: 'lembrete_proximo', titulo: l.titulo, data: l.data, dias, icon: 'bookmark' });
+        }
 
         notifs.sort((a, b) => a.data.localeCompare(b.data));
         setNotificacoesAgenda(notifs);
@@ -399,10 +366,9 @@ export default function Index({ navigation, route }: any) {
     const ocultar = !todosSelecionadosOcultos;
     setProcessandoSelecao(true);
     try {
-      const lote = writeBatch(db);
-      selecionados.forEach(id => lote.update(doc(db, 'posts', id), { oculto: ocultar }));
-      await lote.commit();
+      await postsEmLote([...selecionados], ocultar ? 'ocultar' : 'mostrar');
       limparSelecao();
+      carregarPosts();
     } catch (e) {
       console.log('Erro ao ocultar posts:', e);
     } finally {
@@ -420,10 +386,9 @@ export default function Index({ navigation, route }: any) {
     if (!ok) return;
     setProcessandoSelecao(true);
     try {
-      const lote = writeBatch(db);
-      selecionados.forEach(id => lote.delete(doc(db, 'posts', id)));
-      await lote.commit();
+      await postsEmLote([...selecionados], 'apagar');
       limparSelecao();
+      carregarPosts();
     } catch (e) {
       console.log('Erro ao apagar posts:', e);
     } finally {
@@ -446,12 +411,9 @@ export default function Index({ navigation, route }: any) {
     setSelectedPost(post);
     setModalVisible(true);
     try {
-      const jaLeu = post.leitores?.includes(uid);
-      if (!jaLeu && uid) {
-        await updateDoc(doc(db, 'posts', post.id), {
-          visualizacoes: increment(1),
-          leitores: arrayUnion(uid),
-        });
+      if (!post.lido && uid) {
+        await marcarPostLido(post.id);       // o servidor conta 1 leitura por pessoa
+        setPosts(prev => prev.map(p => p.id === post.id ? { ...p, lido: true, visualizacoes: (p.visualizacoes || 0) + 1 } : p));
       }
     } catch (e) {}
   };
@@ -487,7 +449,13 @@ export default function Index({ navigation, route }: any) {
   const fazerCheckIn = async () => {
     if (!uid || processandoCheckIn) return;
     setProcessandoCheckIn(true);
-    const resultado = await awardDailyCheckIn(uid);
+    let resultado: CheckInResult;
+    try {
+      const r = await fazerCheckin();        // o servidor calcula XP, Sementes e a sequência
+      resultado = { ganhou: r.ganhou, streak: r.streak, xp: r.xp, moedas: r.moedas, levelUp: r.levelUp };
+    } catch {
+      resultado = { ganhou: false, streak: 0, xp: 0, moedas: 0, levelUp: null, erro: true };
+    }
     setCheckIn(resultado);
     setProcessandoCheckIn(false);
     if (resultado.erro) return; // card continua visível pra tentar de novo

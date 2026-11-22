@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
-import { auth } from '../config/firebaseConfig';
+import { alterarSenha, ErroApi } from '../api';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
 import { F } from '../constants/theme';
 
@@ -27,25 +26,15 @@ const ModalAlterarSenha: React.FC<Props> = ({ visivel, onFechar, onSucesso }) =>
   const salvar = async () => {
     setErro('');
     if (!senhaAtual || !senhaNova || !senhaConfirma) { setErro('Preencha todos os campos.'); return; }
-    if (senhaNova.length < 6) { setErro('A nova senha deve ter no mínimo 6 caracteres.'); return; }
+    if (senhaNova.length < 8) { setErro('A nova senha deve ter no mínimo 8 caracteres.'); return; }
     if (senhaNova !== senhaConfirma) { setErro('As senhas não coincidem.'); return; }
     setSalvando(true);
     try {
-      const user = auth.currentUser;
-      if (!user || !user.email) throw new Error('no-user');
-      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, senhaAtual));
-      await updatePassword(user, senhaNova);
+      await alterarSenha(senhaAtual, senhaNova);   // o servidor confere a atual e encerra as outras sessões
       fechar();
       onSucesso?.();
-    } catch (e: any) {
-      console.error('Erro ao alterar senha:', e?.code, e?.message);
-      const code = e?.code || '';
-      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') setErro('Senha atual incorreta.');
-      else if (code === 'auth/weak-password') setErro('A nova senha é muito fraca. Escolha uma mais segura.');
-      else if (code === 'auth/too-many-requests') setErro('Muitas tentativas. Aguarde alguns minutos e tente novamente.');
-      else if (code === 'auth/network-request-failed') setErro('Erro de conexão. Verifique sua internet e tente novamente.');
-      else if (e?.message === 'no-user') setErro('Usuário não autenticado. Feche o app, faça login novamente e tente outra vez.');
-      else setErro(`Erro ao alterar senha: ${e?.message || code || 'Tente novamente.'}`);
+    } catch (e) {
+      setErro(e instanceof ErroApi ? e.message : 'Erro ao alterar senha. Tente novamente.');
     } finally {
       setSalvando(false);
     }

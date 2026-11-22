@@ -5,10 +5,8 @@ import {
   StatusBar, Modal, TextInput, ActivityIndicator,
   Image, Animated, Platform, PanResponder
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import {
-  doc, getDoc, updateDoc, collection, getDocs, onSnapshot
-} from 'firebase/firestore';
+import { eu, verPerfil, editarPerfil, definirMaterias, enviarBase64, definirFoto } from '../api';
+import { usuarioLegado } from '../api/legado';
 import { Ionicons, MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -359,7 +357,9 @@ export default function Perfil({ navigation, route }: any) {
       const b64 = await escolherImagemBase64({ origem, ladoMax: 400, qualidade: 0.7, quadrada: true });
       if (!b64) return;
       setSalvandoFoto(true);
-      await updateDoc(doc(db, 'usuarios', uid), { foto: b64 });
+      const { id } = await enviarBase64(b64, 'foto-perfil.jpg');
+      await definirFoto(id);
+      await carregar();
       setToast('Foto atualizada');
     } catch (e) {
       console.log('Erro ao trocar foto:', e);
@@ -373,7 +373,8 @@ export default function Perfil({ navigation, route }: any) {
     setModalFoto(false);
     setSalvandoFoto(true);
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { foto: null });
+      await definirFoto(null);
+      await carregar();
       setToast('Foto removida');
     } catch { setToast('Erro ao remover'); }
     finally { setSalvandoFoto(false); }
@@ -385,36 +386,26 @@ export default function Perfil({ navigation, route }: any) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    if (!uid) return;
-    const unsubUser = onSnapshot(doc(db, 'usuarios', uid), (snap) => {
-      if (snap.exists()) setUsuario({ uid: snap.id, ...snap.data() });
+  // eu() traz a conta; verPerfil() traz matérias, medalhas, cosméticos e avaliação
+  const carregar = async () => {
+    try {
+      const [conta, publico] = await Promise.all([eu(), verPerfil(uid)]);
+      const u = usuarioLegado({ ...publico, ...conta });
+      setUsuario(u);
+      setMedalhas(u.medalhas);
+    } catch (e) {
+      console.log('Erro ao carregar perfil:', e);
+    } finally {
       setLoading(false);
-    });
-    carregarMedalhas();
-    return () => unsubUser();
-  }, [uid]);
+    }
+  };
+  useEffect(() => { if (uid) carregar(); }, [uid]);
 
   useEffect(() => {
     if (usuario?.papel_comunidade === 'ensinar' || usuario?.papel_comunidade === 'aprender') {
       setPapelAtivo(usuario.papel_comunidade);
     }
   }, [usuario?.papel_comunidade]);
-
-  const carregarMedalhas = async () => {
-    try {
-      const userSnap = await getDoc(doc(db, 'usuarios', uid));
-      if (!userSnap.exists()) return;
-      const idsVisiveis: string[] = userSnap.data()?.medalhas_visiveis || [];
-      if (idsVisiveis.length === 0) { setMedalhas([]); return; }
-      const snapAll = await getDocs(collection(db, 'medalhas'));
-      const todas = snapAll.docs.map(d => ({ id: d.id, ...d.data() }));
-      const minhas = todas.filter((m: any) => idsVisiveis.includes(m.id));
-      setMedalhas(minhas);
-    } catch (e) {
-      console.error('Erro ao carregar medalhas:', e);
-    }
-  };
 
   const radarScores = useMemo(() => {
     if (!usuario) return AREAS.map(() => 0);
@@ -442,7 +433,8 @@ export default function Perfil({ navigation, route }: any) {
   const salvarBio = async () => {
     setSalvando(true);
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { bio: bioTemp.trim() });
+      await editarPerfil({ bio: bioTemp.trim() || null });
+      setUsuario((prev: any) => prev ? { ...prev, bio: bioTemp.trim() } : prev);
       setToast('Bio atualizada');
       setModalBio(false);
     } catch { setToast('Erro ao salvar'); }
@@ -457,7 +449,9 @@ export default function Perfil({ navigation, route }: any) {
       ? lista.filter((m: string) => m !== materia)
       : [...lista, materia];
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { [campo]: nova });
+      const atual = { posso_ensinar: usuario.posso_ensinar || [], quer_aprender: usuario.quer_aprender || [], [campo]: nova };
+      await definirMaterias(atual.posso_ensinar, atual.quer_aprender);
+      setUsuario((prev: any) => prev ? { ...prev, [campo]: nova } : prev);
       setToast(lista.includes(materia) ? 'Removido' : 'Adicionado');
     } catch { setToast('Erro ao salvar'); }
   };
@@ -466,7 +460,7 @@ export default function Perfil({ navigation, route }: any) {
     if (!uid) return;
     setUsuario((prev: any) => prev ? { ...prev, visivel_match: valor } : prev);
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { visivel_match: valor });
+      await editarPerfil({ visivelMatch: valor });
       setToast(valor ? 'Você aparece nos Elos' : 'Você está oculto nos Elos');
     } catch {
       setUsuario((prev: any) => prev ? { ...prev, visivel_match: !valor } : prev);
@@ -479,7 +473,7 @@ export default function Perfil({ navigation, route }: any) {
     setPapelAtivo(papel);
     setSalvandoPapel(true);
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { papel_comunidade: papel });
+      await editarPerfil({ papel });
     } catch {
       setToast('Erro ao salvar');
     } finally {

@@ -6,7 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
-import { auth } from '../config/firebaseConfig';
+import { sessao } from '../api/sessao';
 import { irParaAba, navegacaoRef } from '../navegacao';
 import { F } from '../constants/theme';
 
@@ -141,7 +141,7 @@ export function DockGlobal() {
   const irPara = (destino: string) => {
     if (destino === rota) return;
     const params: any = navegacaoRef.getCurrentRoute()?.params;
-    const uid = auth.currentUser?.uid ?? params?.meuUid ?? params?.uid ?? null;
+    const uid = sessao.usuario() ?? params?.meuUid ?? params?.uid ?? null;
     irParaAba(navegacaoRef, destino, uid ? { uid } : undefined);
   };
 

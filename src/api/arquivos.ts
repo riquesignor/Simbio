@@ -15,6 +15,13 @@ export async function enviarArquivo(uri: string, nomeOriginal?: string): Promise
   });
 }
 
+// Para o que o seletor de imagens entrega em base64 (escolherImagemBase64 / Video / Documento)
+export const enviarBase64 = (base64: string, nomeOriginal?: string) =>
+  requisitar<ArquivoEnviado>('POST', '/arquivos', {
+    bytes: base64 as any,     // texto; o servidor decodifica
+    cabecalhos: { 'Content-Type': 'application/x-simbio-base64', ...(nomeOriginal ? { 'X-Nome-Original': encodeURIComponent(nomeOriginal) } : {}) },
+  });
+
 export const definirFoto = (arquivoId: string | null) =>
   requisitar<{ fotoId: string | null }>('PUT', '/eu/foto', { corpo: { arquivoId } });
 
@@ -22,3 +29,8 @@ export const definirFoto = (arquivoId: string | null) =>
 // (No navegador, imagens protegidas pedem outra estratégia: baixe com requisitar() e use um Blob URL.)
 export const fonteDoArquivo = (id: string | null | undefined) =>
   id ? { uri: `${API_URL}/arquivos/${id}`, headers: { Authorization: `Bearer ${sessao.acesso() ?? ''}` } } : undefined;
+
+// URL pronta para <Image source={{ uri }} /> — funciona no celular e no navegador.
+// Leva o token de acesso (15 min); gere de novo a cada render, não guarde a URL.
+export const urlArquivo = (id: string | null | undefined): string | null =>
+  id ? `${API_URL}/arquivos/${id}?token=${encodeURIComponent(sessao.acesso() ?? '')}` : null;

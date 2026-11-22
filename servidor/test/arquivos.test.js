@@ -152,3 +152,27 @@ describe('Anexo de conversa respeita quem participa (RLS)', () => {
     assert.equal((await amb.http('GET', `/arquivos/${arquivoId}`, { token: caio.token })).status, 404, 'quem está fora não vê');
   });
 });
+
+describe('Token na URL (para <Image> no navegador)', () => {
+  it('vale só para baixar arquivo, nunca para as outras rotas', async () => {
+    const ana = await criarAlunoAtivo(amb);
+    const { id } = (await amb.http('POST', '/arquivos', { token: ana.token, bytes: PNG })).json;
+    assert.equal((await amb.http('GET', `/arquivos/${id}?token=${ana.token}`)).status, 200);
+    assert.equal((await amb.http('GET', `/arquivos/${id}?token=falso`)).status, 401);
+    assert.equal((await amb.http('GET', `/eu?token=${ana.token}`)).status, 401, 'outras rotas ignoram');
+  });
+});
+
+describe('Envio em base64 (seletor de imagens do app)', () => {
+  it('aceita o texto base64 (com ou sem prefixo data:) e confere o tipo real', async () => {
+    const ana = await criarAlunoAtivo(amb);
+    const cab = { 'content-type': 'application/x-simbio-base64' };
+    const r = await amb.http('POST', '/arquivos', { token: ana.token, cabecalhos: cab, bytes: PNG.toString('base64') });
+    assert.equal(r.status, 201, r.texto);
+    assert.equal(r.json.mime, 'image/png');
+    const r2 = await amb.http('POST', '/arquivos', { token: ana.token, cabecalhos: cab, bytes: 'data:image/png;base64,' + PNG.toString('base64') });
+    assert.equal(r2.status, 201);
+    const exe = await amb.http('POST', '/arquivos', { token: ana.token, cabecalhos: cab, bytes: executavel().toString('base64') });
+    assert.equal(exe.status, 400);
+  });
+});

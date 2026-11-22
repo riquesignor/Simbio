@@ -24,7 +24,9 @@ export interface Usuario {
   streakDias: number;
   visibilidade: 'Público' | 'Apenas Contatos' | 'Privado';
   emailVerificado: boolean;
-  fotoId: string | null;          // para exibir: GET /arquivos/:fotoId (veja urlDoArquivo)
+  fotoId: string | null;          // para exibir: urlArquivo(fotoId)
+  visivelMatch: boolean;          // aparece no "descobrir" do Match
+  mostrarStatusOnline: boolean;
 }
 
 interface RespostaSessao { accessToken: string; refreshToken?: string; usuario: Usuario }
@@ -50,6 +52,7 @@ export async function entrar(email: string, senha: string): Promise<Usuario> {
   });
   sessao.definirAcesso(r.accessToken);
   if (r.refreshToken) await sessao.guardarRefresh(r.refreshToken);
+  sessao.definirUsuario(r.usuario.id);
   return r.usuario;
 }
 
@@ -71,7 +74,7 @@ export async function restaurarSessao(): Promise<Usuario | null> {
   try { return await eu(); } catch { return null; }
 }
 
-export const eu = () => requisitar<{ usuario: Usuario }>('GET', '/eu').then(r => r.usuario);
+export const eu = () => requisitar<{ usuario: Usuario }>('GET', '/eu').then(r => { sessao.definirUsuario(r.usuario.id); return r.usuario; });
 
 export const esqueciSenha = (email: string) =>
   requisitar<{ mensagem: string }>('POST', '/auth/esqueci-senha', { corpo: { email }, semLogin: true });

@@ -67,7 +67,7 @@ export function criarTempoReal({ db, cfg }) {
           return enviar(ws, { tipo: 'pronto' });
         }
 
-        if (msg?.tipo === 'ping') return enviar(ws, { tipo: 'pong' });
+        if (msg?.tipo === 'ping') { presenca(ws.usuarioId, true); return enviar(ws, { tipo: 'pong' }); }   // mantém "online"
         if (msg?.tipo === 'digitando' && UUID.test(String(msg.conversaId))) {
           const membros = await membrosDe(msg.conversaId).catch(() => []);
           if (membros.includes(ws.usuarioId)) {            // só membro avisa que está digitando

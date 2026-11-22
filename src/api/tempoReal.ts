@@ -16,6 +16,7 @@ import type { Mensagem } from './conversas';
 
 export type EventoTempoReal =
   | { tipo: 'pronto' } | { tipo: 'pong' }
+  | { tipo: 'desconectado' }                                                      // "sair" da conta
   | { tipo: 'mensagem'; conversaId: string; mensagem: Mensagem }
   | { tipo: 'mensagem_editada'; conversaId: string; mensagem: Mensagem }
   | { tipo: 'mensagem_apagada'; conversaId: string; mensagemId: number }
@@ -70,6 +71,7 @@ export const tempoReal = {
     ligado = false;
     if (relogio) { clearTimeout(relogio); relogio = null; }
     ws?.close(1000); ws = null;
+    ouvintes.forEach(o => { try { o({ tipo: 'desconectado' }); } catch {} });
   },
   ouvir(fn: Ouvinte): () => void { ouvintes.add(fn); return () => { ouvintes.delete(fn); }; },
   // "fulano está digitando..." (mande no máximo a cada ~3 s enquanto a pessoa digita)

@@ -7,10 +7,13 @@ import { CLIENTE } from './config';
 const CHAVE_REFRESH = 'simbio_refresh_token';
 
 let acesso: string | null = null;
+let usuarioId: string | null = null;   // quem está logado (para telas que não recebem o uid por parâmetro)
 
 export const sessao = {
   acesso: () => acesso,
   definirAcesso: (token: string | null) => { acesso = token; },
+  usuario: () => usuarioId,
+  definirUsuario: (id: string | null) => { usuarioId = id; },
 
   // Na web o cookie é enviado sozinho pelo navegador: aqui não há nada para guardar
   async refresh(): Promise<string | null> {
@@ -24,6 +27,7 @@ export const sessao = {
 
   async limpar(): Promise<void> {
     acesso = null;
+    usuarioId = null;
     if (CLIENTE !== 'web') await SecureStore.deleteItemAsync(CHAVE_REFRESH);
   },
 };

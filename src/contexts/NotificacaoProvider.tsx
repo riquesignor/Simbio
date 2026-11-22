@@ -5,18 +5,16 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
-  collection, query, where, onSnapshot,
-  doc as firestoreDoc, setDoc, serverTimestamp, getDoc,
-} from 'firebase/firestore';
-import { db, auth } from '../config/firebaseConfig';
+  eu, tempoReal, listarConversas, meusConvites, responderConvite as responderConviteApi,
+  avisarOnline, avisarOffline, urlArquivo, ErroApi, type ItemConversa,
+} from '../api';
+import { sessao } from '../api/sessao';
 import { useAppSettings } from './AppSettingsContext';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
 import { F } from '../constants/theme';
 import { navegarGlobal, navegacaoRef } from '../navegacao';
 import { sairDaConta } from '../services/authService';
-import { ConviteGrupo, COLECAO_CONVITES, responderConviteGrupo } from '../services/convitesService';
 import {
   configurarPushParaUsuario,
   registrarListenerForeground,
@@ -44,12 +42,13 @@ Notifications.setNotificationHandler({
 
 // Push que chega com o app aberto vira banner só pros tipos sem listener próprio
 // do Firestore abaixo (mensagens, solicitações e eventos já têm o deles).
+// (mensagens chegam pelo tempo real; o resto chega pelo push do servidor)
 const TIPOS_BANNER_PUSH = [
-  'resumo_curtida', 'resumo_comentario', 'match_aceito', 'grupo_adicionado',
-  'novo_post', 'checkin', 'conta_reativada', 'admin_nova_conta', 'admin_resumo',
+  'resumo_curtida', 'resumo_comentario', 'match_aceito', 'solicitacao_match', 'grupo_adicionado', 'convite_grupo',
+  'novo_post', 'evento_admin', 'checkin', 'conta_reativada', 'admin_nova_conta', 'admin_resumo',
 ];
 const ICONE_POR_TIPO: Record<string, keyof typeof Ionicons.glyphMap> = {
-  match_aceito: 'heart', resumo_curtida: 'thumbs-up', resumo_comentario: 'chatbubble-ellipses',
+  match_aceito: 'heart', solicitacao_match: 'heart', convite_grupo: 'people', evento_admin: 'calendar', resumo_curtida: 'thumbs-up', resumo_comentario: 'chatbubble-ellipses',
   grupo_adicionado: 'people', novo_post: 'newspaper', checkin: 'leaf',
   conta_reativada: 'checkmark-circle', admin_nova_conta: 'person-add', admin_resumo: 'clipboard',
 };
@@ -65,6 +64,14 @@ const EVENTO_SUBS: { tipo: string; sub: string }[] = [
   { tipo: 'Aviso',   sub: 'avisos'   },
   { tipo: 'Evento',  sub: 'eventos'  },
 ];
+
+export interface ConviteGrupo {
+  id: string;
+  grupoId: string;
+  grupoNome: string;
+  deNome: string;
+  status: 'pendente';
+}
 
 export interface ChatNotif {
   id: string;
@@ -111,7 +118,7 @@ interface BannerDados {
 export const rotaDoPush = (data: any, uid: string | null): { rota: string; params: any } | null => {
   if (!data?.tipo) return null;
   switch (data.tipo) {
-    case 'mensagem':          return { rota: 'Chat', params: { outroUid: data.outroUid, outroNome: data.outroNome } };
+    case 'mensagem':          return { rota: 'Chat', params: { room: data.conversaId, meuUid: uid } };
     case 'solicitacao_match':
     case 'match_aceito':      return { rota: 'Match', params: { uid, aba: data.tipo === 'match_aceito' ? 'matches' : 'solicitacoes' } };
     case 'evento_admin':
@@ -119,7 +126,7 @@ export const rotaDoPush = (data: any, uid: string | null): { rota: string; param
     case 'resumo_curtida':
     case 'resumo_comentario': return { rota: 'Resumos', params: { uid, resumoId: data.resumoId } };
     case 'mensagem_grupo':
-    case 'grupo_adicionado':  return { rota: 'GrupoChat', params: { uid, grupoId: data.grupoId } };
+    case 'grupo_adicionado':  return { rota: 'GrupoChat', params: { uid, grupoId: data.grupoId ?? data.conversaId } };
     case 'convite_grupo':     return { rota: 'Index', params: { uid, abrirNotificacoes: true } };
     case 'novo_post':         return { rota: 'Index', params: { uid, abrirPostId: data.postId } };
     case 'checkin':
@@ -138,7 +145,7 @@ const fotoParaUri = (foto?: string | null) => {
 export const NotificacaoProvider = ({ children }: { children: React.ReactNode }) => {
   const { notifGeral, notifMatch, notifEventos, notifAvisos, notifMensagens, vibracao, somNotif } = useAppSettings();
 
-  const [uidAtual, setUidAtual] = useState<string | null>(auth.currentUser?.uid ?? null);
+  const [uidAtual, setUidAtual] = useState<string | null>(null);
   const [serie, setSerie] = useState<string | null>(null);
   const [conversaAtiva, setConversaAtiva] = useState<string | null>(null);
   const [notificacoesChat, setNotificacoesChat] = useState<ChatNotif[]>([]);
@@ -202,8 +209,12 @@ export const NotificacaoProvider = ({ children }: { children: React.ReactNode })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bannerVisivel]);
 
-  // ════ SESSÃO — vem do Firebase Auth (persistido), vale pro login novo também ════
-  useEffect(() => onAuthStateChanged(auth, (user) => setUidAtual(user?.uid ?? null)), []);
+  // ════ SESSÃO — o tempo real conecta no login/ao reabrir e desconecta no "sair" ════
+  useEffect(() => { if (sessao.acesso()) eu().then(u => setUidAtual(u.id)).catch(() => {}); }, []);   // já logado ao montar
+  useEffect(() => tempoReal.ouvir((ev) => {
+    if (ev.tipo === 'pronto' && !uidRef.current) eu().then(u => setUidAtual(u.id)).catch(() => {});
+    if (ev.tipo === 'desconectado') setUidAtual(null);
+  }), []);
 
   // ════ PUSH (token FCM) ════
   useEffect(() => {
@@ -227,6 +238,8 @@ export const NotificacaoProvider = ({ children }: { children: React.ReactNode })
   useEffect(() => {
     return registrarListenerForeground((m) => {
       const data: any = m.data || {};
+      if (data.tipo === 'convite_grupo') carregarConvitesRef.current();
+      if (data.tipo === 'conta_suspensa') return contaSuspensaRef.current();
       if (!TIPOS_BANNER_PUSH.includes(data.tipo)) return;
       if (data.tipo === 'match_aceito' && !prefsRef.current.notifMatch) return;
       const destino = rotaDoPush(data, uidRef.current);
@@ -246,172 +259,95 @@ export const NotificacaoProvider = ({ children }: { children: React.ReactNode })
     const handler = AppState.addEventListener('change', (state) => {
       appAtivoRef.current = state === 'active';
       if (state === 'active') Notifications.setBadgeCountAsync(0).catch(() => {});
-      const uid = uidRef.current;
-      if (!uid) return;
-      const ref = firestoreDoc(db, 'usuarios', uid);
-      if (state === 'active') setDoc(ref, { online: true }, { merge: true }).catch(() => {});
-      else setDoc(ref, { online: false, ultimo_acesso: serverTimestamp() }, { merge: true }).catch(() => {});
+      if (!uidRef.current) return;
+      if (state === 'active') { avisarOnline().catch(() => {}); carregarConvitesRef.current(); }
+      else avisarOffline().catch(() => {});
     });
     return () => handler.remove();
   }, []);
 
-  // ════ BATIMENTO: sem isso, fechar o app à força deixava a pessoa "online" pra sempre ════
+  // ════ CONTA SUSPENSA: o servidor recusa (403 conta_inativa) e avisa por push ════
+  const contaSuspensa = () => {
+    sairDaConta(uidRef.current).finally(() => {
+      if (navegacaoRef.isReady()) navegacaoRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      Alert.alert('Conta desativada', 'Sua conta foi desativada pela coordenação. Em caso de dúvida, procure a secretaria.');
+    });
+  };
+  const contaSuspensaRef = useRef(contaSuspensa);
+  useEffect(() => { contaSuspensaRef.current = contaSuspensa; });
+
+  // ════ CONVERSAS (nome, foto e "silenciada" para montar o banner) ════
+  const conversasRef = useRef<Map<string, ItemConversa>>(new Map());
+  const carregarConversas = async () => {
+    try {
+      conversasRef.current = new Map((await listarConversas()).map(c => [c.id, c]));
+    } catch (e) {
+      if (e instanceof ErroApi && e.codigo === 'conta_inativa') contaSuspensaRef.current();
+    }
+  };
+
+  // ════ MENSAGENS (tempo real) ════
   useEffect(() => {
     if (!uidAtual) return;
-    const ref = firestoreDoc(db, 'usuarios', uidAtual);
-    const bater = () => {
-      if (AppState.currentState !== 'active') return;
-      setDoc(ref, { online: true, online_ping: serverTimestamp() }, { merge: true }).catch(() => {});
-    };
-    bater();
-    const id = setInterval(bater, 60000);
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') bater(); });
-    return () => { clearInterval(id); sub.remove(); };
-  }, [uidAtual]);
+    carregarConversas();
+    return tempoReal.ouvir(async (ev) => {
+      if (ev.tipo === 'conversas') { carregarConversas(); return; }
+      if (ev.tipo !== 'mensagem') return;
+      const m = ev.mensagem;
+      if (!m.remetenteId || m.remetenteId === uidAtual) return;
+      if (conversaAtivaRef.current === ev.conversaId) return;
+      if (!conversasRef.current.has(ev.conversaId)) await carregarConversas();
+      const conversa = conversasRef.current.get(ev.conversaId);
+      if (!conversa || conversa.silenciada) return;
 
-  // ════ DADOS DO USUÁRIO (série + conversas silenciadas) ════
-  useEffect(() => {
-    if (!uidAtual) { setSerie(null); silenciadosRef.current = []; return; }
-    setDoc(firestoreDoc(db, 'usuarios', uidAtual), { online: true }, { merge: true }).catch(() => {});
-    return onSnapshot(firestoreDoc(db, 'usuarios', uidAtual), (snap) => {
-      const d = snap.data() || {};
-      if (d.status === 2) {
-        sairDaConta(uidAtual).finally(() => {
-          if (navegacaoRef.isReady()) navegacaoRef.reset({ index: 0, routes: [{ name: 'Login' }] });
-          Alert.alert('Conta desativada', 'Sua conta foi desativada pela coordenação. Em caso de dúvida, procure a secretaria.');
-        });
-        return;
-      }
-      setSerie(extrairSerie(d.turma || ''));
-      silenciadosRef.current = Array.isArray(d.silenciados) ? d.silenciados : [];
-    }, () => {});
-  }, [uidAtual]);
+      const ehGrupo = conversa.tipo === 'grupo';
+      const nomeRemetente = ehGrupo ? 'Nova mensagem' : (conversa.outro?.nome || 'Nova mensagem');
+      const nome = ehGrupo ? (conversa.nome || 'Grupo') : nomeRemetente;
+      const foto = ehGrupo ? null : urlArquivo(conversa.outro?.fotoId);
+      const corpo = (m.tipo === 'texto' ? (m.conteudo || '') : m.tipo === 'imagem' ? '📷 Foto' : m.tipo === 'video' ? '🎬 Vídeo' : '📎 Arquivo').substring(0, 120);
 
-  // ════ MENSAGENS ════
-  useEffect(() => {
-    if (!uidAtual) return;
-    let primeiraCarga = true;
-    const ultimas: Record<string, string> = {};
-    const q = query(collection(db, 'conversas'), where('membros', 'array-contains', uidAtual));
-    return onSnapshot(q, (snapshot) => {
-      if (primeiraCarga) { primeiraCarga = false; return; }
-      snapshot.docChanges().forEach((change) => {
-        if (change.type !== 'modified' && change.type !== 'added') return;
-        const conversa: any = change.doc.data();
-        const conversaId = change.doc.id;
-        const remetente = conversa.quemEnviou;
-        if (!remetente || remetente === uidAtual) return;
-        if (conversaAtivaRef.current === conversaId) return;
-        const ehGrupo = !!conversa.isGrupo;
-        if (silenciadosRef.current.includes(ehGrupo ? conversaId : remetente)) return;
+      setNotificacoesChat(prev => [{
+        id: `${ev.conversaId}_${m.id}`, nome, foto, corpo,
+        outroUid: m.remetenteId!, outroNome: nomeRemetente,
+        grupoId: ehGrupo ? ev.conversaId : undefined,
+        quando: new Date(),
+      }, ...prev].slice(0, 20));
 
-        const chave = `${conversaId}_${conversa.data_postagem?.seconds ?? ''}`;
-        if (ultimas[conversaId] === chave) return;
-        ultimas[conversaId] = chave;
-
-        const nomeRemetente = conversa.dadosMembros?.[remetente]?.nome || 'Nova mensagem';
-        const nome = ehGrupo ? (conversa.nome || 'Grupo') : nomeRemetente;
-        const foto = ehGrupo ? null : (conversa.dadosMembros?.[remetente]?.foto || null);
-        const corpo = String(conversa.ultimaMensagem || '').substring(0, 120);
-
-        setNotificacoesChat(prev => [{
-          id: `${conversaId}_${Date.now()}`, nome, foto, corpo,
-          outroUid: remetente, outroNome: nomeRemetente,
-          grupoId: ehGrupo ? conversaId : undefined,
-          quando: new Date(),
-        }, ...prev].slice(0, 20));
-
-        if (!prefsRef.current.notifMensagens) return;
-        mostrarBannerRef.current({
-          titulo: nome, corpo, foto,
-          icone: ehGrupo ? 'people' : undefined,
-          rota: ehGrupo ? 'GrupoChat' : 'Chat',
-          params: ehGrupo ? { grupoId: conversaId, uid: uidAtual } : { outroUid: remetente, outroNome: nomeRemetente },
-        });
+      if (!prefsRef.current.notifMensagens) return;
+      mostrarBannerRef.current({
+        titulo: nome, corpo, foto,
+        icone: ehGrupo ? 'people' : undefined,
+        rota: ehGrupo ? 'GrupoChat' : 'Chat',
+        params: ehGrupo
+          ? { grupoId: ev.conversaId, uid: uidAtual }
+          : { room: ev.conversaId, meuUid: uidAtual, outroUid: m.remetenteId, outroNome: nomeRemetente, outraFoto: foto },
       });
-    }, (err) => console.log('Erro listener conversas:', err.message));
+    });
   }, [uidAtual]);
 
-  // ════ CONVITE PARA GRUPO (um documento por pessoa: convites_grupo/{uid}) ════
+  // ════ CONVITE PARA GRUPO (mostra o mais recente no sininho) ════
+  const carregarConvites = async () => {
+    if (!uidRef.current) { setConviteGrupo(null); return; }
+    try {
+      const [c] = await meusConvites();
+      setConviteGrupo(c ? { id: c.id, grupoId: c.grupoId, grupoNome: c.grupo, deNome: c.de, status: 'pendente' } : null);
+    } catch {}
+  };
+  const carregarConvitesRef = useRef(carregarConvites);
+  useEffect(() => { carregarConvitesRef.current = carregarConvites; });
   useEffect(() => {
     if (!uidAtual) { setConviteGrupo(null); return; }
-    let primeiraCarga = true;
-    return onSnapshot(firestoreDoc(db, COLECAO_CONVITES, uidAtual), (snap) => {
-      const c = snap.exists() ? (snap.data() as ConviteGrupo) : null;
-      const pendente = c?.status === 'pendente' ? c : null;
-      setConviteGrupo(pendente);
-      if (!primeiraCarga && pendente && snap.metadata.hasPendingWrites === false) {
-        mostrarBannerRef.current({
-          titulo: 'Convite para grupo de estudo',
-          corpo: `${pendente.deNome} te convidou para "${pendente.grupoNome}"`,
-          icone: 'people',
-          rota: 'Index', params: { uid: uidAtual, abrirNotificacoes: true },
-        });
-      }
-      primeiraCarga = false;
-    }, (err) => console.log('Erro listener convite de grupo:', err.message));
+    carregarConvites();
+    const id = setInterval(carregarConvites, 60000);     // no navegador não há push
+    return () => clearInterval(id);
   }, [uidAtual]);
 
   const responderConvite = async (aceitar: boolean) => {
-    if (!uidAtual) return { grupoId: null };
-    const eu: any = (await getDoc(firestoreDoc(db, 'usuarios', uidAtual))).data() || {};
-    return responderConviteGrupo({ uid: uidAtual, nome: eu.nome_completo || 'Alguém', foto: eu.foto || null }, aceitar);
+    if (!conviteGrupo) return { grupoId: null };
+    const r = await responderConviteApi(conviteGrupo.id, aceitar);
+    await carregarConvites();
+    return { grupoId: r.grupoId };
   };
-
-  // ════ SOLICITAÇÕES DE MATCH ════
-  useEffect(() => {
-    if (!uidAtual) return;
-    let primeiraCarga = true;
-    const q = query(
-      collection(db, 'match_solicitacoes'),
-      where('paraUid', '==', uidAtual),
-      where('status', '==', 'pendente'),
-    );
-    return onSnapshot(q, (snapshot) => {
-      if (primeiraCarga) { primeiraCarga = false; return; }
-      snapshot.docChanges().forEach(async (change) => {
-        if (change.type !== 'added' || !prefsRef.current.notifMatch) return;
-        const sol: any = change.doc.data();
-        let nome = 'Alguém';
-        let foto: string | null = null;
-        try {
-          const s = await getDoc(firestoreDoc(db, 'usuarios', sol.deUid));
-          if (s.exists()) { nome = s.data().nome_completo || nome; foto = s.data().foto || null; }
-        } catch {}
-        mostrarBannerRef.current({
-          titulo: 'Nova solicitação de elo',
-          corpo: `${nome} quer estudar com você!`,
-          foto, icone: 'heart',
-          rota: 'Match', params: { uid: uidAtual, aba: 'solicitacoes' },
-        });
-      });
-    }, (err) => console.log('Erro listener match:', err.message));
-  }, [uidAtual]);
-
-  // ════ EVENTOS DA SÉRIE ════
-  useEffect(() => {
-    if (!uidAtual || !serie) return;
-    const unsubs = EVENTO_SUBS.map(({ tipo, sub }) => {
-      let primeiraCarga = true;
-      const q = query(collection(db, 'eventos_admin', 'tipos', sub), where('series', 'array-contains', serie));
-      return onSnapshot(q, (snapshot) => {
-        if (primeiraCarga) { primeiraCarga = false; return; }
-        snapshot.docChanges().forEach((change) => {
-          if (change.type !== 'added') return;
-          const liberado = tipo === 'Aviso' ? prefsRef.current.notifAvisos : prefsRef.current.notifEventos;
-          if (!liberado) return;
-          const ev: any = change.doc.data();
-          mostrarBannerRef.current({
-            titulo: `Novo ${tipo.toLowerCase()} na agenda`,
-            corpo: ev.titulo || '',
-            icone: 'calendar',
-            rota: 'Calendario', params: { uid: uidAtual },
-          });
-        });
-      }, (err) => console.log(`Erro listener eventos/${sub}:`, err.message));
-    });
-    return () => unsubs.forEach(u => u());
-  }, [uidAtual, serie]);
 
   const fotoUri = fotoParaUri(banner?.foto);
 

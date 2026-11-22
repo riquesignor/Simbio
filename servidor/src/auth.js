@@ -81,10 +81,13 @@ const perfil = (u) => ({
   visibilidade: u.visibilidade,
   emailVerificado: !!u.email_verificado_em,
   fotoId: u.foto_id ?? null,        // baixe em GET /arquivos/:fotoId
+  visivelMatch: u.visivel_match ?? true,
+  mostrarStatusOnline: u.mostrar_status_online ?? true,
 });
 
 const COLUNAS_PERFIL = `id, email, email_verificado_em, nome_completo, ra, serie, curso, sala, tipo,
-  papel_comunidade, status, bio, xp_total, moedas_saldo, streak_dias, visibilidade, foto_id`;
+  papel_comunidade, status, bio, xp_total, moedas_saldo, streak_dias, visibilidade, foto_id,
+  visivel_match, mostrar_status_online`;
 
 // Conta de aluno ativa ao confirmar o e-mail. Conta de funcionário fica
 // pendente até um administrador aprovar (ninguém vira admin sozinho).
@@ -411,10 +414,13 @@ export function criarRotasAuth({ db, cfg, enviarEmail, limites }) {
 // ── Exige login nas rotas protegidas ──
 // O papel (tipo) e o status vêm do BANCO a cada requisição, nunca do token:
 // suspender ou rebaixar alguém vale na hora.
-export function exigirLogin({ db, cfg }) {
+// `aceitarNaUrl`: só para baixar arquivo (<Image source={{ uri }}> não manda cabeçalho no navegador).
+// O token de acesso dura 15 min; a URL não vai para outros sites (Referrer-Policy: no-referrer).
+export function exigirLogin({ db, cfg, aceitarNaUrl = false }) {
   return async (req, res, next) => {
     const cabecalho = req.get('authorization') ?? '';
-    const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : null;
+    const daUrl = aceitarNaUrl && typeof req.query.token === 'string' ? req.query.token : null;
+    const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : daUrl;
     const id = token ? await usuarioDoAcesso(cfg, token) : null;
     if (!id) return res.status(401).json({ erro: 'nao_autenticado', mensagem: 'Faça login.' });
     const u = (await db.query(
