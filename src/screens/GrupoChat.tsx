@@ -36,7 +36,7 @@ const hora = (t: any) => {
 
 // Cor fixa por pessoa pro nome acima da bolha (como em grupos do WhatsApp).
 const CORES_NOMES = ['#B4682A', '#2E6B45', '#4A90C2', '#8e44ad', '#C0392B', '#16A085'];
-const corDoNome = (uid: string) => CORES_NOMES[[...uid].reduce((s, c) => s + c.charCodeAt(0), 0) % CORES_NOMES.length];
+const corDoNome = (uid: string) => CORES_NOMES[[...(uid || '')].reduce((s, c) => s + c.charCodeAt(0), 0) % CORES_NOMES.length];
 
 const HIT = { top: 10, bottom: 10, left: 10, right: 10 };
 
@@ -374,6 +374,12 @@ export default function GrupoChat({ navigation, route }: any) {
   }
 
   const renderMensagem = ({ item, index }: any) => {
+    // aviso do sistema ("Fulano criou o grupo", "adicionou uma pessoa"): centralizado, sem balão
+    if (item.tipo === 'sistema' || !item.remetenteUid) return (
+      <View style={{ alignItems: 'center', marginVertical: 8 }}>
+        <Text style={{ fontSize: 12, fontFamily: F.semibold, color: CORES_SYMBIUS.textoSec, backgroundColor: CORES_SYMBIUS.fundoSuave, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' }}>{item.mensagem}</Text>
+      </View>
+    );
     const minha = item.remetenteUid === meuUid;
     const anterior = visiveis[index - 1];
     const mostraNome = !minha && anterior?.remetenteUid !== item.remetenteUid;

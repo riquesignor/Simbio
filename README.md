@@ -9,26 +9,25 @@
 | Pasta | O que é | Estado |
 |---|---|---|
 | `banco/` | Migrações SQL do PostgreSQL (37 tabelas), segurança (RLS, papéis) e testes | **Pronto** · [README](banco/README.md) |
-| `servidor/` | API Node.js/Express + WebSocket: todas as regras do app | **Pronto** (96 testes) · [README](servidor/README.md) |
+| `servidor/` | API Node.js/Express + WebSocket: todas as regras do app | **Pronto** (103 testes) · [README](servidor/README.md) |
 | `src/api/` | Funções prontas que o app chama (uma para cada ação) + tempo real | **Pronto** |
-| `Login`, `Cadastro`, `App.tsx`, sair, push do aparelho | Já trocados, atrás da chave `EXPO_PUBLIC_USAR_API` | **Pronto** |
-| Demais telas em `src/` | Ainda leem o Firestore | **Falta trocar** (guia abaixo) |
+| Telas em `src/` (todas) | Falam só com a API; nenhuma usa mais o Firebase JS (Firestore/Auth) | **Pronto** |
 | `api/`, `vercel.json` | Funções de push na Vercel | Serão **substituídas** por `servidor/` |
-| `firebase.json`, `firestore.rules` | Firebase | Serão **removidos** no fim (o FCM fica, só como transporte do push) |
+| `firebase.json`, `firestore.rules` | Firebase | Podem ser **removidos** (o FCM fica, só como transporte do push) |
 
 ## Rodar tudo
 
 ```bash
 # 1) testes (não precisam de banco nem internet)
 cd banco && npm ci && npm test            # 44 testes: estrutura e segurança do banco
-cd ../servidor && npm ci && npm test      # 96 testes: a API de verdade, contra o banco
+cd ../servidor && npm ci && npm test      # 103 testes: a API de verdade, contra o banco
 
 # 2) API na sua máquina, usando o seu branch do Neon
 cd servidor && cp .env.example .env       # preencha DATABASE_URL (papel simbio_app) e JWT_SECRET
 npm run dev                               # http://localhost:3000/saude
 
 # 3) app apontando para a API
-cp .env.example .env                      # EXPO_PUBLIC_API_URL e EXPO_PUBLIC_USAR_API
+cp .env.example .env                      # EXPO_PUBLIC_API_URL (no APK: o endereço do servidor no ar)
 npm ci && npx expo start
 ```
 
@@ -46,10 +45,10 @@ O GitHub Actions roda os testes a cada push (`.github/workflows/ci.yml`) e chama
 - O app **nunca** fala com o banco: só com a API, por `src/api/`. XP, Sementes, papel (`tipo`) e status
   quem decide é o servidor: o app só mostra o que ele devolve.
 
-## Migração das telas (o que falta)
+## Telas × API (referência)
 
-Toda a lógica já está no servidor e testada. Trocar uma tela é: tirar o `getDoc`/`onSnapshot`/`updateDoc`
-e chamar a função pronta de `src/api` (tudo tipado: o editor completa os campos).
+Todas as telas já usam a API. A tabela abaixo diz qual função cada uma chama, para quem for mexer nelas.
+Para uma tela nova: chame a função pronta de `src/api` (tudo tipado: o editor completa os campos).
 
 ```ts
 import { listarConversas, enviarMensagem, tempoReal, ErroApi } from '../api';
@@ -68,7 +67,7 @@ Regras rápidas:
 - **Fotos**: `enviarArquivo(uri)` devolve `{ id }`; mostre com `<Image source={fonteDoArquivo(id)} />`. Acabou o base64.
 - **Ids** de pessoas, elos e conversas agora são UUID. O `uid` do AsyncStorage passa a ser o id da API.
 - **Datas** de agenda são texto `AAAA-MM-DD`; as demais vêm em ISO.
-- Teste com `EXPO_PUBLIC_USAR_API=true` no `.env` e o servidor rodando.
+- Teste com o servidor rodando (`cd servidor; npm run dev`) e `npm run web`.
 
 | Tela / arquivo | Hoje (Firestore) | Trocar por (`src/api`) |
 |---|---|---|
@@ -88,8 +87,9 @@ Regras rápidas:
 | `NotificacaoProvider.tsx` | `onSnapshot` de conversas/solicitações/eventos | `tempoReal.ouvir` (mensagens) e recarregar `listarSolicitacoes`/`meusConvites` ao voltar para o app. **Os disparos de push saem do app**: o servidor já envia sozinho |
 | `pushNotificationsService.ts` | `dispararPush*` chamando a Vercel | Já registra o aparelho na API. Depois de migrar as telas, **apague** `dispararPush`, `dispararPushSerie`, `dispararPushTodos` e `notificarAdmins` |
 
-Quando nenhuma tela usar mais `firebase/firestore` nem `firebase/auth`: ligue `EXPO_PUBLIC_USAR_API=true`
-de vez, apague `src/config/firebaseConfig` (menos o que o FCM usa), `api/`, `vercel.json`, `firestore.rules`.
+Falta só desligar o que sobrou do Firebase fora do app: `api/` e `vercel.json` (backend antigo de push),
+`firestore.rules`, e as chaves `EXPO_PUBLIC_FIREBASE_*` do `.env` (o app não usa mais). O `google-services.json`
+continua: é o FCM, que entrega as notificações no Android.
 
 ---
 
