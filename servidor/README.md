@@ -133,8 +133,8 @@ Para a demonstração, abra `/saude` uns minutos antes.
 
 ## Ainda não feito (próximos passos)
 
-- Driver de armazenamento em nuvem (S3 ou compatível) no lugar do disco. **Importante no Render grátis:**
-  o disco é apagado a cada deploy/reinício, então fotos enviadas somem até existir esse driver.
+- Arquivos: em produção use `ARMAZENAMENTO_DRIVER=supabase` (Supabase Storage, bucket privado). Com `disco`,
+  no Render grátis as fotos somem a cada reinício.
 - Trocar as telas do app (guia no README da raiz).
 - Medalhas: a tabela existe e o perfil já mostra; falta a regra de quando cada uma é dada.
 - Aviso de `sslmode`: na `DATABASE_URL`, troque `sslmode=require` por `sslmode=verify-full` (mesma segurança, some o aviso).

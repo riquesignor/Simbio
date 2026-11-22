@@ -37,7 +37,10 @@ const esquema = z.object({
 
   // Arquivos (fotos, anexos). "disco" serve para desenvolvimento; em produção troque
   // por um armazenamento na nuvem (S3 ou compatível) implementando a mesma interface.
-  ARMAZENAMENTO_DRIVER: z.enum(['disco']).default('disco'),
+  ARMAZENAMENTO_DRIVER: z.enum(['disco', 'supabase']).default('disco'),
+  SUPABASE_URL: z.string().url().optional(),
+  SUPABASE_CHAVE: z.string().min(20).optional(),       // service_role / secret (nunca a anon)
+  SUPABASE_BUCKET: z.string().default('arquivos'),
   ARMAZENAMENTO_DIR: z.string().default('./dados-arquivos'),
 
   // Push (FCM). Sem as 3 variáveis o servidor só registra no log (desenvolvimento).

@@ -14,14 +14,15 @@ catch (e) { console.error(e.message); process.exit(1); }
 const pool = criarPool(cfg);
 const db = criarDb(pool);
 const mensageiro = criarMensageiro(cfg);
+const armazenamento = criarArmazenamento(cfg);
 const tempoReal = criarTempoReal({ db, cfg });
 const app = criarApp({
   cfg, db, tempoReal,
   enviarEmail: criarEnviadorDeEmail(cfg),
-  armazenamento: criarArmazenamento(cfg),
+  armazenamento,
   enviarPush: criarEnviadorPush({ db, mensageiro }),
 });
-console.log(`Push: ${mensageiro.nome} · Arquivos: ${cfg.ARMAZENAMENTO_DRIVER} · Tarefas: ${cfg.CRON_SECRET ? 'ligadas' : 'desligadas'}`);
+console.log(`Push: ${mensageiro.nome} · Arquivos: ${armazenamento.nome} · Tarefas: ${cfg.CRON_SECRET ? 'ligadas' : 'desligadas'}`);
 
 // Confere a conexão e o papel ANTES de aceitar requisições
 try {
