@@ -6,19 +6,19 @@ import {
   Dimensions, KeyboardAvoidingView, Alert, FlatList,
   Animated, TouchableWithoutFeedback, useWindowDimensions, AppState
 } from "react-native";
-import { db } from "../config/firebaseConfig";
+import { Linking } from "react-native";
 import {
-  collection, addDoc, query, where,
-  orderBy, serverTimestamp, setDoc, updateDoc,
-  doc as firestoreDoc, getDoc, getDocs, deleteDoc, onSnapshot, arrayUnion, arrayRemove
-} from "firebase/firestore";
+  eu, verPerfil, verConversa, listarMensagens, enviarMensagem, editarMensagem, apagarMensagem as apagarMensagemApi,
+  favoritar, minhasFavoritas, silenciarConversa, abrirConversaDireta, listarElos, finalizarElo,
+  enviarBase64, urlArquivo, tempoReal, type Mensagem as MensagemApi,
+} from "../api";
+import { usuarioLegado } from "../api/legado";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSettings } from '../contexts/AppSettingsContext';
 import { useNotificacao } from '../contexts/NotificacaoProvider';
-import { dispararPush } from '../services/pushNotificationsService';
-import { msDe, mensagemLidaPor, marcarComoLida, apagarConversaParaMim, corteDoHistorico, limparConversaParaMim } from '../utils/conversas';
+import { msDe, mensagemLidaPor, marcarComoLida, apagarConversaParaMim, corteDoHistorico, limparConversaParaMim, carimbo } from '../utils/conversas';
 import { confirmar } from '../utils/confirmar';
 import {
   escolherImagemBase64, escolherVideoBase64, escolherDocumentoBase64, abrirArquivoBase64,
@@ -26,8 +26,7 @@ import {
 
 import { F, CORES } from '../constants/theme';
 import { CORES_SYMBIUS } from '../constants/temaSymbius';
-import { awardXpFinalizarMatch, AwardResult, LevelUpInfo } from '../services/gamificationService';
-import { alunoDoElo } from '../utils/elos';
+import { AwardResult, LevelUpInfo } from '../services/gamificationService';
 import ModalDenuncia from '../components/ModalDenuncia';
 import AvatarComCosmeticos from '../components/AvatarComCosmeticos';
 import NivelUpSymbiusModal from '../components/NivelUpSymbiusModal';
@@ -37,14 +36,37 @@ const IMG_MAX = SCREEN_WIDTH * 0.65;
 const IMG_MIN = 100;
 
 // ── Helpers ──────────────────────────────────────────────
-const getOrCreateConversa = async (uid1: string, uid2: string): Promise<string> => {
-  const conversaId = [uid1, uid2].sort().join("_");
-  const docRef = firestoreDoc(db, "conversas", conversaId);
-  const snap = await getDoc(docRef);
-  if (!snap.exists()) {
-    await setDoc(docRef, { membros: [uid1, uid2], ultimaMensagem: "", data_postagem: serverTimestamp(), visto: false });
-  }
-  return conversaId;
+const extensao = (nome?: string | null) => (nome?.split('.').pop() || 'pdf').toLowerCase();
+
+// Mensagem da API → formato que a tela já usava (mensagem, remetenteUid, data_postagem...)
+const mensagemLegada = (m: MensagemApi, nomes: Record<string, string>): any => {
+  const midia = m.tipo === 'imagem' || m.tipo === 'video' || m.tipo === 'documento';
+  return {
+    id: String(m.id), docId: String(m.id), numero: m.id,
+    conversaId: m.conversaId,
+    tipo: m.tipo,
+    mensagem: midia ? (urlArquivo(m.arquivoId) ?? '') : (m.conteudo ?? ''),
+    arquivoId: m.arquivoId,
+    nomeArquivo: m.tipo === 'documento' ? (m.conteudo || 'Documento') : undefined,
+    tipoArquivo: m.tipo === 'documento' ? extensao(m.conteudo) : undefined,
+    remetenteUid: m.remetenteId,
+    nome_remetente: (m.remetenteId && nomes[m.remetenteId]) || 'Usuário',
+    data_postagem: carimbo(m.criadaEm),
+    encaminhada: m.encaminhada,
+    editada: !!m.editadaEm,
+    apagada: m.apagada,
+    favorita: m.favorita,
+    citacao: m.citacao ? {
+      id: String(m.citacao.id), tipo: m.citacao.tipo,
+      mensagem: m.citacao.tipo === 'imagem' ? '📷 Imagem' : m.citacao.tipo === 'video' ? '🎥 Vídeo' : (m.citacao.conteudo || ''),
+      nome: (m.citacao.remetenteId && nomes[m.citacao.remetenteId]) || '',
+    } : undefined,
+  };
+};
+
+const favoritoLegado = (m: MensagemApi, nomes: Record<string, string>) => {
+  const l = mensagemLegada(m, nomes);
+  return { id: l.id, mensagem: l.mensagem, tipo: l.tipo, nome_remetente: l.nome_remetente, hora: '' };
 };
 
 const injectStyles = (dark: boolean) => {
@@ -90,7 +112,7 @@ const comprimirImagemWeb = (file: File, maxWidth = 800, quality = 0.7): Promise<
 
 const getDimensoesWeb = (base64: string): Promise<{ w: number; h: number }> =>
   new Promise((resolve) => {
-    const src = base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}`;
+    const src = /^(data:|http)/.test(base64) ? base64 : `data:image/jpeg;base64,${base64}`;
     const img = document.createElement("img");
     img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
     img.onerror = () => resolve({ w: 200, h: 200 });
@@ -140,7 +162,7 @@ const ImagemMensagem = ({ base64, onPress }: { base64: string; onPress: () => vo
   const { width: winW } = useWindowDimensions();
   const imgMax = Math.max(IMG_MIN, winW * 0.65);
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
-  const src = base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}`;
+  const src = /^(data:|http)/.test(base64) ? base64 : `data:image/jpeg;base64,${base64}`;
   useEffect(() => {
     if (Platform.OS === "web") {
       getDimensoesWeb(base64).then(({ w, h }) => setDims(calcDimensoes(w, h, imgMax)));
@@ -180,17 +202,13 @@ const PerfilModal = ({ visible, onClose, outroUid, outroNome, outraFoto, CC, meu
 
   useEffect(() => {
     if (!visible || !outroUid) return;
-    getDoc(firestoreDoc(db, "usuarios", outroUid)).then(snap => {
-      if (snap.exists()) setDadosPerfil(snap.data());
-    });
+    verPerfil(outroUid).then(p => setDadosPerfil(usuarioLegado(p))).catch(() => {});
   }, [visible, outroUid]);
 
   // Carrega favoritos do usuário atual
   useEffect(() => {
     if (!visible || !meuUid) return;
-    getDoc(firestoreDoc(db, "usuarios", meuUid)).then(snap => {
-      if (snap.exists()) setFavoritos(snap.data().favoritos || []);
-    });
+    minhasFavoritas().then(lista => setFavoritos(lista.map(m => favoritoLegado(m, {})))).catch(() => {});
   }, [visible, meuUid]);
 
   const fotoUri = outraFoto
@@ -362,61 +380,22 @@ const EncaminharModal = ({ visible, onClose, meuUid, meuNome, minhaFoto, mensage
   useEffect(() => {
     if (!visible || !meuUid) return;
     setCarregando(true);
-    const q = query(
-      collection(db, "match_solicitacoes"),
-      where("status", "==", "aceito"),
-      where("membros", "array-contains", meuUid)
-    );
-    getDocs(q).then(async snap => {
-      const lista: any[] = [];
-      await Promise.all(snap.docs.map(async d => {
-        const data = d.data();
-        const outroUid = data.membros?.find((id: string) => id !== meuUid);
-        if (!outroUid) return;
-        const oSnap = await getDoc(firestoreDoc(db, "usuarios", outroUid));
-        if (oSnap.exists()) lista.push({ uid: outroUid, ...oSnap.data() });
-      }));
-      // Deduplica por uid
+    listarElos().then(elos => {
       const vistos = new Set<string>();
-      setMatches(lista.filter(m => { if (vistos.has(m.uid)) return false; vistos.add(m.uid); return true; }));
-      setCarregando(false);
-    });
+      setMatches(elos.filter(e => { if (vistos.has(e.outro.id)) return false; vistos.add(e.outro.id); return true; })
+        .map(e => usuarioLegado(e.outro)));
+    }).catch(() => {}).finally(() => setCarregando(false));
   }, [visible, meuUid]);
 
   const encaminhar = async (paraUid: string) => {
     if (enviados.includes(paraUid)) return;
     try {
-      const conversaId = [meuUid, paraUid].sort().join("_");
-      await getOrCreateConversa(meuUid, paraUid);
-      const payload: any = {
-        conversaId,
-        mensagem: mensagem.tipo === "imagem" ? mensagem.mensagem : `↪️ ${mensagem.mensagem}`,
-        tipo: mensagem.tipo,
-        remetenteUid: meuUid,
-        nome_remetente: meuNome,
-        foto: minhaFoto || null,
-        data_postagem: serverTimestamp(),
-        encaminhada: true,
-      };
-      await addDoc(collection(db, "mensagens"), payload);
-      const outroSnap = await getDoc(firestoreDoc(db, "usuarios", paraUid));
-      const outroData = outroSnap.exists() ? outroSnap.data() : {};
-      const ultimaMsgTexto = mensagem.tipo === "imagem" ? "📷 Imagem encaminhada" : `↪️ ${mensagem.mensagem}`;
-      await setDoc(firestoreDoc(db, "conversas", conversaId), {
-        ultimaMensagem: ultimaMsgTexto,
-        data_postagem: serverTimestamp(),
-        quemEnviou: meuUid, visto: false,
-        dadosMembros: {
-          [meuUid]:   { nome: meuNome, foto: minhaFoto || null },
-          [paraUid]:  { nome: (outroData as any).nome_completo || "Usuário", foto: (outroData as any).foto || null },
-        },
-      }, { merge: true });
-      dispararPush({
-        destinatarioUid: paraUid,
-        titulo: meuNome,
-        corpo: ultimaMsgTexto,
-        dados: { tipo: "mensagem", outroUid: meuUid, outroNome: meuNome },
-      });
+      // o servidor cria a conversa se preciso (só com quem tem elo) e avisa a pessoa
+      const conversaId = await abrirConversaDireta(paraUid);
+      const midia = mensagem.tipo === "imagem" || mensagem.tipo === "video" || mensagem.tipo === "documento";
+      await enviarMensagem(conversaId, midia
+        ? { tipo: mensagem.tipo, arquivoId: mensagem.arquivoId, conteudo: mensagem.tipo === "documento" ? mensagem.nomeArquivo : undefined, encaminhada: true }
+        : { tipo: "texto", conteudo: mensagem.mensagem, encaminhada: true });
       setEnviados(prev => [...prev, paraUid]);
     } catch (e) { console.log("Encaminhar erro:", e); }
   };
@@ -508,7 +487,11 @@ export default function Chat({ route, navigation }: any) {
   // ── TELA DE TESTE (Symbius): paleta verde fixa (modo claro), ignora o tema real do usuário.
   const modoEscuro = false;
   const { setConversaAtiva } = useNotificacao();
-  const { outroUid, outroNome } = route.params || {};
+  const params = route.params || {};
+  const [outroUid,  setOutroUid]  = useState<string | undefined>(params.outroUid);
+  const [outroNome, setOutroNome] = useState<string | undefined>(params.outroNome);
+  const [eloId,     setEloId]     = useState<string | null>(null);
+  const nomesRef = useRef<Record<string, string>>({});
 
   // ── TELA DE TESTE (Symbius): antes era claro/escuro via ternário; agora é
   // sempre a paleta verde do Symbius (mesmas chaves, nenhum uso de CC.* abaixo mudou). ──
@@ -670,14 +653,8 @@ export default function Chat({ route, navigation }: any) {
 
   useEffect(() => {
     if (!uidAtual) return;
-    getDoc(firestoreDoc(db, "usuarios", uidAtual)).then(snap => {
-      if (snap.exists()) {
-        setMeuNome(snap.data().nome_completo || "Usuário");
-        setMinhaFoto(snap.data().foto || null);
-        setFavoritos(snap.data().favoritos || []);
-        setSilenciado((snap.data().silenciados || []).includes(outroUid));
-      }
-    });
+    eu().then(u => { setMeuNome(u.nome || "Usuário"); setMinhaFoto(urlArquivo(u.fotoId)); }).catch(() => {});
+    minhasFavoritas().then(lista => setFavoritos(lista.map(m => favoritoLegado(m, nomesRef.current)))).catch(() => {});
   }, [uidAtual]);
 
   // Silenciar: para de receber push e banner das mensagens dessa pessoa
@@ -687,9 +664,8 @@ export default function Chat({ route, navigation }: any) {
     const novo = !silenciado;
     setSilenciado(novo);
     try {
-      await updateDoc(firestoreDoc(db, "usuarios", uidAtual), {
-        silenciados: novo ? arrayUnion(outroUid) : arrayRemove(outroUid),
-      });
+      if (!conversaId) throw new Error('sem conversa');
+      await silenciarConversa(conversaId, novo);
     } catch {
       setSilenciado(!novo);
       Alert.alert("Erro", "Não foi possível alterar. Tente novamente.");
@@ -736,50 +712,80 @@ export default function Chat({ route, navigation }: any) {
     finally { setUploading(false); }
   };
 
+  // ── Conversa: id (da rota ou abrindo pelo id da outra pessoa), membros, leitura, online ──
   useEffect(() => {
     if (!uidAtual) return;
-    setDoc(firestoreDoc(db, "usuarios", uidAtual), { online: true }, { merge: true });
-    return () => { setDoc(firestoreDoc(db, "usuarios", uidAtual), { online: false, digitandoEm: null }, { merge: true }); };
-  }, [uidAtual]);
+    if (params.room) { setConversaId(params.room); return; }
+    if (!outroUid) { setLoading(false); return; }
+    abrirConversaDireta(outroUid).then(setConversaId).catch(e => { console.log(e.message); setLoading(false); });
+  }, [uidAtual, params.room, outroUid]);
+
+  const carregarConversa = async (id: string) => {
+    const d = await verConversa(id);
+    const outro = d.membros.find(m => m.id !== uidAtual);
+    nomesRef.current = Object.fromEntries(d.membros.map(m => [m.id, m.nome]));
+    if (outro) {
+      setOutroUid(outro.id); setOutroNome(outro.nome);
+      setOutraFoto(urlArquivo(outro.fotoId)); setOnlineStatus(outro.online);
+    }
+    setSilenciado(d.eu.silenciada);
+    setConversaDados({ leitura: Object.fromEntries(d.membros.map(m => [m.id, carimbo(m.lidaAte)])) });
+    return outro?.id;
+  };
+
+  const carregarMensagens = async (id: string) => {
+    const r = await listarMensagens(id, { limite: 100 });
+    // "apagar para todos" some da conversa, como antes
+    setMessages(r.itens.filter(m => !m.apagada).map(m => mensagemLegada(m, nomesRef.current)));
+  };
 
   useEffect(() => {
-    if (!outroUid) return;
-    getDoc(firestoreDoc(db, "usuarios", outroUid)).then(snap => { if (snap.exists()) setOutraFoto(snap.data().foto || null); });
-    const unsub = onSnapshot(firestoreDoc(db, "usuarios", outroUid), (snap) => {
-      if (snap.exists()) setOutraFoto(snap.data().foto || null); // foto sempre a atual
-      if (snap.exists()) setOutroCosmeticos(snap.data().cosmeticos_equipados || null);
-      if (snap.exists()) { setOnlineStatus(snap.data().online === true && (snap.data().online_ping ? Date.now() - msDe(snap.data().online_ping, Date.now()) < 150000 : true)); setOutroDigitando(!!snap.data().digitandoEm); }
-    });
-    return () => unsub();
-  }, [outroUid]);
-
-  useEffect(() => {
-    if (!uidAtual || !outroUid) { setLoading(false); return; }
-    getOrCreateConversa(uidAtual, outroUid).then(id => setConversaId(id)).catch(e => { console.log(e.message); setLoading(false); });
-  }, [uidAtual, outroUid]);
-
-  useEffect(() => {
-    if (!conversaId) return;
+    if (!conversaId || !uidAtual) return;
+    let ativo = true;
     setLoading(true);
-    const q = query(collection(db, "mensagens"), where("conversaId","==",conversaId), orderBy("data_postagem","asc"));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const msgs = snapshot.docs.map(d => { docIdMap.current[d.id]=d.id; return { docId:d.id, id:d.id, ...d.data() }; });
-      setMessages(msgs); setLoading(false);
-    }, (e) => { console.log(e.message); setLoading(false); });
-    return () => unsub();
-  }, [conversaId]);
+    (async () => {
+      try {
+        const outro = await carregarConversa(conversaId);
+        if (outro) verPerfil(outro).then(p => { if (ativo) setOutroCosmeticos(p.equipados || null); }).catch(() => {});
+        await carregarMensagens(conversaId);
+        // elo desta conversa: quem é o aluno (avalia) e se já foi finalizado
+        const elo = (await listarElos()).filter(e => e.conversaId === conversaId)
+          .sort((a, b) => Date.parse(b.criadoEm) - Date.parse(a.criadoEm))[0];
+        if (ativo && elo) { setEloId(elo.id); setSouAluno(elo.souAluno); setMatchFinalizado(!!elo.finalizadoEm); }
+        else if (ativo) setSouAluno(false);
+      } catch (e: any) { console.log('Erro ao abrir conversa:', e?.message); }
+      finally { if (ativo) setLoading(false); }
+    })();
 
-  // ── Documento da conversa ao vivo: quando o outro leu e o que eu já apaguei ──
-  useEffect(() => {
-    if (!conversaId) return;
-    return onSnapshot(firestoreDoc(db, "conversas", conversaId), (snap) => {
-      if (snap.exists()) {
-        const d: any = snap.data();
-        setConversaDados(d);
-        if (d.matchFinalizado) setMatchFinalizado(true);
+    // tempo real: mensagens novas, edições, exclusões, leitura (✓✓), digitando e online
+    let digitandoTimer: ReturnType<typeof setTimeout> | null = null;
+    const parar = tempoReal.ouvir(ev => {
+      if (ev.tipo === 'pronto') { carregarMensagens(conversaId).catch(() => {}); return; }
+      if (!('conversaId' in ev) || ev.conversaId !== conversaId) return;
+      if (ev.tipo === 'mensagem') {
+        if (ev.mensagem.remetenteId && !nomesRef.current[ev.mensagem.remetenteId]) carregarConversa(conversaId).catch(() => {});
+        const nova = mensagemLegada(ev.mensagem, nomesRef.current);
+        setMessages(prev => prev.some(m => m.id === nova.id) ? prev : [...prev.filter(m => !String(m.docId).startsWith('temp_')), nova]);
+        if (ev.mensagem.remetenteId !== uidAtual) setOutroDigitando(false);
+      } else if (ev.tipo === 'mensagem_editada') {
+        const ed = mensagemLegada(ev.mensagem, nomesRef.current);
+        setMessages(prev => prev.map(m => m.id === ed.id ? { ...ed, favorita: m.favorita } : m));
+      } else if (ev.tipo === 'mensagem_apagada') {
+        setMessages(prev => prev.filter(m => m.id !== String(ev.mensagemId)));
+      } else if (ev.tipo === 'lida') {
+        setConversaDados((prev: any) => ({ ...prev, leitura: { ...(prev?.leitura || {}), [ev.usuarioId]: carimbo(ev.lidaAte) } }));
+      } else if (ev.tipo === 'digitando' && ev.usuarioId !== uidAtual) {
+        setOutroDigitando(true);
+        if (digitandoTimer) clearTimeout(digitandoTimer);
+        digitandoTimer = setTimeout(() => setOutroDigitando(false), 3500);
+      } else if (ev.tipo === 'elo_finalizado') {
+        setMatchFinalizado(true);
       }
-    }, () => {});
-  }, [conversaId]);
+    });
+    // online da outra pessoa
+    const id = setInterval(() => { carregarConversa(conversaId).catch(() => {}); }, 30000);
+    return () => { ativo = false; parar(); clearInterval(id); if (digitandoTimer) clearTimeout(digitandoTimer); };
+  }, [conversaId, uidAtual]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => {
@@ -808,7 +814,7 @@ export default function Chat({ route, navigation }: any) {
       || (!!conversaDados?.quemEnviou && conversaDados.quemEnviou !== uidAtual && msDe(conversaDados.data_postagem, Date.now()) > jaLida);
     if (!precisa) return;
     ultimaLeituraMarcada.current = Math.max(maisNovaRecebida, Date.now());
-    marcarComoLida(conversaId, uidAtual);
+    marcarComoLida(conversaId);
   }, [messages, conversaDados?.quemEnviou, conversaDados?.data_postagem, conversaId, uidAtual, appAtivo]);
 
   // ── Setinhas estilo WhatsApp: ✓ enviada · ✓✓ azul = o outro leu ──
@@ -816,7 +822,7 @@ export default function Chat({ route, navigation }: any) {
     if (String(item.docId).startsWith('temp_')) {
       return <Ionicons name="time-outline" size={13} color="rgba(255,255,255,0.65)" style={{ marginLeft: 4 }} />;
     }
-    const lida = mensagemLidaPor(conversaDados, outroUid, item.data_postagem);
+    const lida = !!outroUid && mensagemLidaPor(conversaDados, outroUid, item.data_postagem);
     return (
       <Ionicons
         name={lida ? "checkmark-done" : "checkmark"}
@@ -872,50 +878,19 @@ export default function Chat({ route, navigation }: any) {
     return () => setConversaAtiva(null);
   }, [conversaId]);
 
-  // ── Verifica se o match já foi finalizado/avaliado (evita repetir XP) ──
-  useEffect(() => {
-    if (!conversaId) return;
-    getDoc(firestoreDoc(db, "conversas", conversaId)).then(snap => {
-      if (snap.exists() && snap.data()?.matchFinalizado) setMatchFinalizado(true);
-    }).catch(() => {});
-  }, [conversaId]);
-
-  // ── Descobre o papel na conversa: quem pediu ajuda (aluno, avalia) ──
-  // vs. quem foi encontrado por saber ensinar (professor, não avalia).
-  useEffect(() => {
-    if (!uidAtual || !outroUid) return;
-    (async () => {
-      try {
-        // Mesmo formato de consulta da lista de elos (status + membros), que
-        // não depende de índice composto; o par é filtrado aqui.
-        const snap = await getDocs(query(collection(db, "match_solicitacoes"),
-          where("status", "==", "aceito"), where("membros", "array-contains", uidAtual)));
-        const doPar = snap.docs.map(d => d.data()).filter((d: any) => d.membros?.includes(outroUid));
-        const aluno = alunoDoElo(doPar as any);
-        if (aluno) setSouAluno(aluno === uidAtual);
-      } catch (e) { console.log("Erro ao checar papel aluno/professor:", e); }
-    })();
-  }, [uidAtual, outroUid]);
-
   useEffect(() => {
     if (messages.length > 0) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
   }, [messages.length, outroDigitando]);
 
+  const ultimoDigitando = useRef(0);
   const handleTyping = (text: string) => {
     setInputText(text);
-    if (!uidAtual || !conversaId) return;
-    setDoc(firestoreDoc(db, "usuarios", uidAtual), { digitandoEm: conversaId }, { merge: true });
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    typingTimeoutRef.current = setTimeout(() => {
-      setDoc(firestoreDoc(db, "usuarios", uidAtual), { digitandoEm: null }, { merge: true });
-    }, 2000);
+    if (!uidAtual || !conversaId || !text) return;
+    // avisa "digitando..." no máximo a cada 3 s
+    if (Date.now() - ultimoDigitando.current > 3000) { ultimoDigitando.current = Date.now(); tempoReal.digitando(conversaId); }
   };
 
-  const clearTyping = () => {
-    if (!uidAtual) return;
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    setDoc(firestoreDoc(db, "usuarios", uidAtual), { digitandoEm: null }, { merge: true });
-  };
+  const clearTyping = () => { ultimoDigitando.current = 0; };
 
   const resolverDocId = (msg: any): string =>
     docIdMap.current[msg.id] || docIdMap.current[msg.docId] || msg.docId || msg.id;
@@ -927,25 +902,22 @@ export default function Chat({ route, navigation }: any) {
     if (editandoId) {
       const docId = resolverDocId({ docId: editandoId, id: editandoId });
       setEditandoId(null);
-      try { await updateDoc(firestoreDoc(db, "mensagens", docId), { mensagem: msgTexto, editada: true }); }
-      catch (e: any) { console.log(e.message); }
+      try {
+        const ed = await editarMensagem(Number(docId), msgTexto);
+        setMessages(prev => prev.map(m => m.id === String(ed.id) ? mensagemLegada(ed, nomesRef.current) : m));
+      }
+      catch (e: any) { console.log(e.message); Alert.alert("Erro", e?.message || "Não foi possível editar."); }
       return;
     }
     const tempId = `temp_${Date.now()}`;
-    const payload: any = { conversaId, mensagem: msgTexto, tipo: "texto", remetenteUid: uidAtual, nome_remetente: meuNome, foto: minhaFoto||null, data_postagem: serverTimestamp() };
+    const payload: any = { conversaId, mensagem: msgTexto, tipo: "texto", remetenteUid: uidAtual, nome_remetente: meuNome, foto: minhaFoto||null };
     if (citando) { payload.citacao = { id: resolverDocId(citando), mensagem: citando.tipo==="imagem"?"📷 Imagem":citando.mensagem, nome: citando.nome_remetente, tipo: citando.tipo }; setCitando(null); }
     setMessages(prev => [...prev, { ...payload, docId: tempId, id: tempId, data_postagem: { toDate: () => new Date() } }]);
     try {
-      const ref = await addDoc(collection(db, "mensagens"), payload);
-      docIdMap.current[ref.id] = ref.id;
-      setMessages(prev => prev.filter(m => m.docId !== tempId));
-      await setDoc(firestoreDoc(db, "conversas", conversaId), { ultimaMensagem: msgTexto, data_postagem: serverTimestamp(), quemEnviou: uidAtual, visto: false, dadosMembros: { [uidAtual]: { nome: meuNome, foto: minhaFoto||null }, [outroUid]: { nome: outroNome||"Usuário", foto: null } } }, { merge: true });
-      dispararPush({
-        destinatarioUid: outroUid,
-        titulo: meuNome,
-        corpo: msgTexto,
-        dados: { tipo: "mensagem", outroUid: uidAtual, outroNome: meuNome },
-      });
+      // o servidor grava, avisa por push e manda pelo tempo real
+      const nova = await enviarMensagem(conversaId, { tipo: "texto", conteudo: msgTexto, citacaoId: payload.citacao ? Number(payload.citacao.id) : undefined });
+      const l = mensagemLegada(nova, nomesRef.current);
+      setMessages(prev => [...prev.filter(m => m.docId !== tempId && m.id !== l.id), l]);
     } catch (e: any) { console.log(e.message); setMessages(prev => prev.filter(m => m.docId !== tempId)); Alert.alert("Erro", "Não foi possível enviar."); }
   };
 
@@ -970,21 +942,21 @@ export default function Chat({ route, navigation }: any) {
 
     setPreviewVisible(false); setUploading(true); clearTyping();
     const tempId = `temp_${tipo}_${Date.now()}`;
-    const payload: any = { conversaId, mensagem: mensagemPayload, tipo, remetenteUid: uidAtual, nome_remetente: meuNome, foto: minhaFoto||null, data_postagem: serverTimestamp(), ...extra };
+    const payload: any = { conversaId, mensagem: mensagemPayload, tipo, remetenteUid: uidAtual, nome_remetente: meuNome, foto: minhaFoto||null, ...extra };
     if (citando) { payload.citacao = { id: resolverDocId(citando), mensagem: citando.tipo==="imagem"||citando.tipo==="video"?"📷 Mídia":citando.mensagem, nome: citando.nome_remetente, tipo: citando.tipo }; setCitando(null); }
     setMessages(prev => [...prev, { ...payload, docId: tempId, id: tempId, data_postagem: { toDate: () => new Date() } }]);
     try {
-      const ref = await addDoc(collection(db, "mensagens"), payload);
-      docIdMap.current[ref.id] = ref.id;
-      setMessages(prev => prev.filter(m => m.docId !== tempId));
-      await setDoc(firestoreDoc(db, "conversas", conversaId), { ultimaMensagem: ultimaMsgTexto, data_postagem: serverTimestamp(), quemEnviou: uidAtual, visto: false, dadosMembros: { [uidAtual]: { nome: meuNome, foto: minhaFoto||null }, [outroUid]: { nome: outroNome||"Usuário", foto: null } } }, { merge: true });
-      dispararPush({
-        destinatarioUid: outroUid,
-        titulo: meuNome,
-        corpo: ultimaMsgTexto,
-        dados: { tipo: "mensagem", outroUid: uidAtual, outroNome: meuNome },
+      // 1) sobe o arquivo (o servidor confere o tipo real)  2) manda a mensagem apontando para ele
+      const nomeArq = tipo === "documento" ? extra.nomeArquivo : tipo === "video" ? "video.mp4" : "imagem.jpg";
+      const arquivo = await enviarBase64(mensagemPayload, nomeArq);
+      const nova = await enviarMensagem(conversaId, {
+        tipo: tipo as any, arquivoId: arquivo.id,
+        conteudo: tipo === "documento" ? extra.nomeArquivo : undefined,
+        citacaoId: payload.citacao ? Number(payload.citacao.id) : undefined,
       });
-    } catch { setMessages(prev => prev.filter(m => m.docId !== tempId)); Alert.alert("Erro", "Não foi possível enviar."); }
+      const l = mensagemLegada(nova, nomesRef.current);
+      setMessages(prev => [...prev.filter(m => m.docId !== tempId && m.id !== l.id), l]);
+    } catch (e: any) { setMessages(prev => prev.filter(m => m.docId !== tempId)); Alert.alert("Erro", e?.message || "Não foi possível enviar."); }
     finally {
       setUploading(false);
       setPreviewBase64(null); setPreviewImage(null);
@@ -998,13 +970,13 @@ export default function Chat({ route, navigation }: any) {
     const localId = msg.docId||msg.id; const realDocId = docIdMap.current[localId]||localId;
     setMessages(prev => prev.filter(m => m.docId!==localId&&m.id!==localId&&m.docId!==realDocId&&m.id!==realDocId));
     try {
-      await deleteDoc(firestoreDoc(db, "mensagens", realDocId));
-      if (conversaId) {
-        const msgsRestantes = messages.filter(m => m.docId!==localId&&m.id!==localId&&m.docId!==realDocId&&m.id!==realDocId);
-        const ultima = msgsRestantes[msgsRestantes.length-1];
-        await setDoc(firestoreDoc(db, "conversas", conversaId), { ultimaMensagem: ultima?(ultima.tipo==="imagem"?"📷 Imagem":ultima.mensagem):"", data_postagem: ultima?.data_postagem||serverTimestamp() }, { merge: true });
-      }
-    } catch (e: any) { console.log(e.message); }
+      const ehMinha = msg.remetenteUid === uidAtual;
+      const recente = Date.now() - msDe(msg.data_postagem, Date.now()) < 30 * 60 * 1000;
+      await apagarMensagemApi(Number(realDocId), ehMinha && recente ? 'todos' : 'mim');
+    } catch (e: any) {
+      console.log(e.message);
+      if (conversaId) carregarMensagens(conversaId).catch(() => {});
+    }
   };
 
   const iniciarEdicao = (msg: any) => { setMenuMsg(null); setEditandoId(resolverDocId(msg)); setInputText(msg.mensagem); };
@@ -1021,13 +993,8 @@ export default function Chat({ route, navigation }: any) {
       hora: formatarHora(msg.data_postagem),
     };
     try {
-      if (jaFavoritado) {
-        await updateDoc(firestoreDoc(db, "usuarios", uidAtual), { favoritos: arrayRemove(favoritos.find((f:any)=>f.id===favObj.id)) });
-        setFavoritos(prev => prev.filter((f:any) => f.id !== favObj.id));
-      } else {
-        await updateDoc(firestoreDoc(db, "usuarios", uidAtual), { favoritos: arrayUnion(favObj) });
-        setFavoritos(prev => [...prev, favObj]);
-      }
+      await favoritar(Number(favObj.id), !jaFavoritado);
+      setFavoritos(prev => jaFavoritado ? prev.filter((f:any) => f.id !== favObj.id) : [...prev, favObj]);
     } catch (e) { console.log(e); }
     setMenuMsg(null);
     setFullImageMsg(null);
@@ -1096,14 +1063,10 @@ export default function Chat({ route, navigation }: any) {
     setEnviandoAvaliacao(true);
     try {
       // uidAtual = aluno (só ele vê esse fluxo) · outroUid = professor
-      const resultado = await awardXpFinalizarMatch(uidAtual, outroUid, entendeuDuvida, estrelasHover, comentarioPriv.trim());
-
-      await setDoc(firestoreDoc(db, "conversas", conversaId), {
-        matchFinalizado: true,
-        finalizadoEm: serverTimestamp(),
-        avaliacaoFinal: estrelasHover,
-        avaliacaoResolveu: entendeuDuvida,
-      }, { merge: true });
+      if (!eloId) throw new Error('Elo não encontrado.');
+      // o servidor confere a regra das estrelas, dá o XP dos dois e respeita o limite de 3 por dia
+      const r = await finalizarElo(eloId, entendeuDuvida, estrelasHover, comentarioPriv.trim() || undefined);
+      const resultado = { aluno: { sucesso: r.aluno.xp > 0, xp: r.aluno.xp, moedas: r.aluno.moedas, levelUp: r.aluno.levelUp } };
 
       setMatchFinalizado(true);
       setAvaliacaoVisible(false);
@@ -1111,7 +1074,7 @@ export default function Chat({ route, navigation }: any) {
       setEscolhaConversa(true);
     } catch (e: any) {
       console.log("❌ Erro ao finalizar match:", e.message);
-      Alert.alert("Erro", "Não foi possível finalizar o elo. Tente novamente.");
+      Alert.alert("Erro", e?.message || "Não foi possível finalizar o elo. Tente novamente.");
     } finally {
       setEnviandoAvaliacao(false);
     }
@@ -1119,6 +1082,7 @@ export default function Chat({ route, navigation }: any) {
 
   // ── Baixar imagem ──────────────────────────────────────
   const baixarMidia = (msg: any) => {
+    if (Platform.OS !== "web" && /^http/.test(msg.mensagem)) { Linking.openURL(msg.mensagem).catch(() => {}); return; }
     if (Platform.OS !== "web") {
       if (msg.tipo === 'imagem') abrirArquivoBase64(msg.mensagem, `symbius_imagem_${Date.now()}.jpg`, 'image/jpeg');
       else if (msg.tipo === 'video') abrirArquivoBase64(msg.mensagem, `symbius_video_${Date.now()}.mp4`, 'video/mp4');
@@ -1132,17 +1096,17 @@ export default function Chat({ route, navigation }: any) {
     let dataUrl: string; let filename: string;
     if (msg.tipo === 'imagem') {
       const b64 = msg.mensagem;
-      dataUrl = b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`;
+      dataUrl = /^(data:|http)/.test(b64) ? b64 : `data:image/jpeg;base64,${b64}`;
       filename = `symbius_imagem_${Date.now()}.jpg`;
     } else if (msg.tipo === 'video') {
       const b64 = msg.mensagem;
-      dataUrl = b64.startsWith("data:") ? b64 : `data:video/mp4;base64,${b64}`;
+      dataUrl = /^(data:|http)/.test(b64) ? b64 : `data:video/mp4;base64,${b64}`;
       filename = `symbius_video_${Date.now()}.mp4`;
     } else {
       const ext = msg.tipoArquivo || 'pdf';
       const b64 = msg.mensagem;
       const mime = ext === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      dataUrl = b64.startsWith("data:") ? b64 : `data:${mime};base64,${b64}`;
+      dataUrl = /^(data:|http)/.test(b64) ? b64 : `data:${mime};base64,${b64}`;
       filename = msg.nomeArquivo || `symbius_doc_${Date.now()}.${ext}`;
     }
     const link = document.createElement("a");
@@ -1151,7 +1115,7 @@ export default function Chat({ route, navigation }: any) {
   };
 
   const abrirImagemFull = (b64: string, msg?: any) => {
-    setFullImageUrl(b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`);
+    setFullImageUrl(/^(data:|http)/.test(b64) ? b64 : `data:image/jpeg;base64,${b64}`);
     setFullImageMsg(msg || null);
     setFullImageVisible(true);
   };
@@ -1612,7 +1576,7 @@ export default function Chat({ route, navigation }: any) {
           </View>
           {Platform.OS === "web" ? (() => {
             const b64 = fullVideoMsg.mensagem;
-            const src = b64.startsWith("data:") ? b64 : `data:video/mp4;base64,${b64}`;
+            const src = /^(data:|http)/.test(b64) ? b64 : `data:video/mp4;base64,${b64}`;
             // @ts-ignore
             return <video src={src} controls autoPlay style={{ maxWidth:"95%", maxHeight:"72%", borderRadius:8, backgroundColor:"#000" }} />;
           })() : (
