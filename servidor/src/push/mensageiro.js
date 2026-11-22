@@ -15,22 +15,38 @@ const CANAL_ANDROID = 'symbius';
 const comoTexto = (obj = {}) => Object.fromEntries(
   Object.entries(obj).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
 
+// A chave chega de variável de ambiente de vários jeitos: com aspas em volta, com "\n"
+// escrito como texto ou com quebras de linha de verdade. Deixa no formato PEM certo.
+export function normalizarChave(bruta) {
+  let k = String(bruta ?? '').trim();
+  if ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'"))) k = k.slice(1, -1);
+  return k.replace(/\\r/g, '').replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim() + '\n';
+}
+
+const modoConsole = (motivo) => ({
+  nome: 'console',
+  motivo,
+  async enviar(tokens, m) {
+    console.log(`[push sem FCM] para ${tokens.length} aparelho(s): "${m.titulo}" — ${m.corpo}`);
+    return tokens.map(() => ({ ok: true }));
+  },
+});
+
 export function criarMensageiro(cfg) {
   const { FIREBASE_PROJECT_ID: projectId, FIREBASE_CLIENT_EMAIL: clientEmail, FIREBASE_PRIVATE_KEY: chave } = cfg;
-  if (!(projectId && clientEmail && chave)) {
-    return {
-      nome: 'console',
-      async enviar(tokens, m) {
-        console.log(`[push de desenvolvimento] para ${tokens.length} aparelho(s): "${m.titulo}" — ${m.corpo}`);
-        return tokens.map(() => ({ ok: true }));
-      },
-    };
-  }
+  if (!(projectId && clientEmail && chave)) return modoConsole('sem credenciais');
 
-  const app = getApps()[0] ?? initializeApp({
-    // a chave vem de variável de ambiente com "\n" escrito como texto
-    credential: cert({ projectId, clientEmail, privateKey: chave.replace(/\\n/g, '\n') }),
-  });
+  let app;
+  try {
+    app = getApps()[0] ?? initializeApp({
+      credential: cert({ projectId, clientEmail, privateKey: normalizarChave(chave) }),
+    });
+  } catch (e) {
+    // Chave errada não pode derrubar a API inteira: sobe sem push e avisa no log (sem mostrar a chave).
+    console.error(`⚠️ FIREBASE_PRIVATE_KEY inválida (${e.code ?? e.message}). O servidor segue SEM notificações push.`
+      + ' Confira se colou o campo "private_key" inteiro, de -----BEGIN até END PRIVATE KEY-----.');
+    return modoConsole('chave inválida');
+  }
   const messaging = getMessaging(app);
 
   return {
