@@ -7,21 +7,21 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  doc, onSnapshot, collection, query, where, orderBy, updateDoc, arrayUnion, arrayRemove, getDoc, getDocs,
-} from 'firebase/firestore';
-import { db, auth } from '../config/firebaseConfig';
+  eu as euApi, listarMensagens, listarElos, silenciarConversa, tempoReal, urlArquivo, type Mensagem as MensagemApi,
+} from '../api';
+import { sessao } from '../api/sessao';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
 import { F } from '../constants/theme';
 import { useNotificacao } from '../contexts/NotificacaoProvider';
 import {
-  Grupo, enviarMensagemGrupo, sairDoGrupo, adminsDoGrupo, souAdminDoGrupo, repararAdminDoGrupo,
+  Grupo, carregarGrupo, enviarMensagemGrupo, sairDoGrupo, adminsDoGrupo, souAdminDoGrupo, repararAdminDoGrupo,
   atualizarInfoGrupo, adicionarMembros, removerMembro, promoverAdmin, desbanirMembro,
   editarMensagemGrupo, apagarMensagemParaMim, apagarMensagemParaTodos, podeApagarParaTodos,
   MAX_MEMBROS_GRUPO, MAX_DESCRICAO_GRUPO,
 } from '../services/gruposService';
 import { enviarConviteGrupo } from '../services/convitesService';
 import { escolherImagemBase64 } from '../utils/midiaNativa';
-import { conversaNaoLida, marcarComoLida, mensagemLidaPor, msDe, limparConversaParaMim } from '../utils/conversas';
+import { marcarComoLida, mensagemLidaPor, msDe, limparConversaParaMim, carimbo } from '../utils/conversas';
 import { confirmar } from '../utils/confirmar';
 import ModalDenuncia from '../components/ModalDenuncia';
 import SeletorPessoas, { Pessoa } from '../components/SeletorPessoas';
@@ -43,10 +43,21 @@ const HIT = { top: 10, bottom: 10, left: 10, right: 10 };
 // No iOS, abrir um Modal enquanto outro ainda está fechando não mostra nada.
 const depoisDeFechar = (fn: () => void) => setTimeout(fn, Platform.OS === 'ios' ? 400 : 0);
 
+const mensagemLegada = (m: MensagemApi, nomes: Record<string, string>) => ({
+  id: String(m.id),
+  tipo: m.apagada ? 'apagada' : m.tipo,
+  mensagem: m.tipo === 'imagem' ? (urlArquivo(m.arquivoId) ?? '') : (m.conteudo ?? ''),
+  remetenteUid: m.remetenteId,
+  nome_remetente: (m.remetenteId && nomes[m.remetenteId]) || '',
+  data_postagem: carimbo(m.criadaEm),
+  editada: !!m.editadaEm,
+  apagadaParaTodos: m.apagada,
+});
+
 export default function GrupoChat({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const grupoId: string = route?.params?.grupoId;
-  const meuUid = auth.currentUser?.uid || route?.params?.uid;
+  const meuUid = sessao.usuario() || route?.params?.uid;
   const { setConversaAtiva } = useNotificacao();
 
   const [grupo, setGrupo] = useState<Grupo | null>(null);
@@ -85,52 +96,53 @@ export default function GrupoChat({ navigation, route }: any) {
 
   useEffect(() => {
     if (!meuUid) return;
-    getDoc(doc(db, 'usuarios', meuUid)).then(s => {
-      const d: any = s.data() || {};
-      setEu({ nome: d.nome_completo || 'Você', foto: d.foto || null });
-      setSilenciado((d.silenciados || []).includes(grupoId));
-    });
+    euApi().then(u => setEu({ nome: u.nome || 'Você', foto: urlArquivo(u.fotoId) })).catch(() => {});
   }, [meuUid, grupoId]);
 
+  // Grupo (membros, admins, leitura) + mensagens; o tempo real avisa o que mudou
+  const nomesRef = useRef<Record<string, string>>({});
+  const recarregarGrupo = async () => {
+    try {
+      const g = await carregarGrupo(grupoId);
+      nomesRef.current = Object.fromEntries(Object.entries(g.dadosMembros).map(([id, d]) => [id, d.nome]));
+      setGrupo(g);
+      setSilenciado(!!g.silenciada);
+      return g;
+    } catch { setGrupo(null); return null; }   // saiu, foi removido ou o grupo não existe
+  };
+  const recarregarMensagens = async () => {
+    try {
+      const r = await listarMensagens(grupoId, { limite: 100 });
+      setMensagens(r.itens.map(m => mensagemLegada(m, nomesRef.current)));
+    } catch (e: any) { console.log('Erro mensagens do grupo:', e?.message); }
+    finally { setCarregando(false); }
+  };
   useEffect(() => {
     if (!grupoId) return;
-    return onSnapshot(doc(db, 'conversas', grupoId), snap => {
-      if (!snap.exists()) { setGrupo(null); return; }
-      setGrupo({ id: snap.id, ...(snap.data() as any) });
+    recarregarGrupo().then(recarregarMensagens);
+    return tempoReal.ouvir(ev => {
+      if (ev.tipo === 'pronto') { recarregarGrupo().then(recarregarMensagens); return; }
+      if (!('conversaId' in ev) || ev.conversaId !== grupoId) return;
+      if (ev.tipo === 'mensagem') {
+        if (ev.mensagem.tipo === 'sistema') recarregarGrupo();       // alguém entrou, saiu, virou admin...
+        const nova = mensagemLegada(ev.mensagem, nomesRef.current);
+        setMensagens(prev => prev.some(m => m.id === nova.id) ? prev : [...prev, nova]);
+      } else if (ev.tipo === 'mensagem_editada') {
+        const ed = mensagemLegada(ev.mensagem, nomesRef.current);
+        setMensagens(prev => prev.map(m => m.id === ed.id ? ed : m));
+      } else if (ev.tipo === 'mensagem_apagada') {
+        setMensagens(prev => prev.map(m => m.id === String(ev.mensagemId)
+          ? { ...m, tipo: 'apagada', mensagem: '', apagadaParaTodos: true } : m));
+      } else if (ev.tipo === 'lida') {
+        setGrupo(g => g ? { ...g, leitura: { ...(g.leitura || {}), [ev.usuarioId]: carimbo(ev.lidaAte) } } : g);
+      } else if (ev.tipo === 'conversas') {
+        recarregarGrupo();
+      }
     });
   }, [grupoId]);
 
-  useEffect(() => {
-    if (!grupoId) return;
-    const q = query(collection(db, 'mensagens'), where('conversaId', '==', grupoId), orderBy('data_postagem', 'asc'));
-    return onSnapshot(q, snap => {
-      setMensagens(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setCarregando(false);
-    }, e => { console.log('Erro mensagens do grupo:', e.message); setCarregando(false); });
-  }, [grupoId]);
-
-  // Nome e foto ATUAIS de cada pessoa, ao vivo. A mensagem guarda a foto da hora
-  // do envio; se alguém trocar a foto depois, o grupo mostra a nova na hora.
-  const [perfis, setPerfis] = useState<Record<string, { nome?: string; foto?: string | null }>>({});
-  const assinados = useRef<Map<string, () => void>>(new Map());
-  const uidsDoGrupo = useMemo(() => {
-    const s = new Set<string>(grupo?.membros || []);
-    mensagens.forEach(m => m.remetenteUid && s.add(m.remetenteUid));
-    return [...s].sort().join(',');
-  }, [grupo?.membros?.join(','), mensagens.length]);
-  useEffect(() => {
-    uidsDoGrupo.split(',').filter(Boolean).forEach(u => {
-      if (assinados.current.has(u)) return;
-      assinados.current.set(u, onSnapshot(doc(db, 'usuarios', u), snap => {
-        if (!snap.exists()) return;
-        const d: any = snap.data();
-        setPerfis(p => ({ ...p, [u]: { nome: d.nome_completo, foto: d.foto || d.foto_url || null } }));
-      }, () => {}));
-    });
-  }, [uidsDoGrupo]);
-  useEffect(() => () => { assinados.current.forEach(f => f()); assinados.current.clear(); }, []);
-  const fotoDe = (uid: string, guardada?: string | null) => (perfis[uid] ? perfis[uid].foto : guardada) || null;
-  const nomeDe = (uid: string, guardado?: string) => perfis[uid]?.nome || guardado || 'Usuário';
+  const fotoDe = (uid: string, guardada?: string | null) => grupo?.dadosMembros?.[uid]?.foto ?? guardada ?? null;
+  const nomeDe = (uid: string, guardado?: string) => grupo?.dadosMembros?.[uid]?.nome || guardado || 'Usuário';
 
   const souMembro = !!grupo && !!meuUid && grupo.membros.includes(meuUid);
   const souAdmin = souAdminDoGrupo(grupo, meuUid);
@@ -143,28 +155,24 @@ export default function GrupoChat({ navigation, route }: any) {
   }, [grupo?.membros?.join(','), grupo?.admins?.join(','), meuUid]);
 
   // "Apagar para mim" esconde só pra quem apagou; "Limpar conversa" esconde tudo até aquele momento.
-  const limpaEm = msDe(grupo?.limpaEm?.[meuUid]);
-  const visiveis = useMemo(
-    () => mensagens.filter(m => !(m.ocultaPara || []).includes(meuUid) && (!limpaEm || msDe(m.data_postagem, Date.now()) > limpaEm)),
-    [mensagens, meuUid, limpaEm],
-  );
+  const visiveis = mensagens;
 
   const limparConversa = async () => {
     if (!grupo || !meuUid) return;
     if (!(await confirmar('Limpar conversa?', 'As mensagens somem só para você. O resto do grupo continua vendo tudo.', 'Limpar', true))) return;
     setInfoAberta(false);
-    try { await limparConversaParaMim(grupo.id, meuUid); } catch (e) { console.log('Erro ao limpar grupo:', e); }
+    try { await limparConversaParaMim(grupo.id, meuUid); setMensagens([]); } catch (e) { console.log('Erro ao limpar grupo:', e); }
   };
 
   // Marca como lido ao abrir e a cada mensagem nova com o grupo aberto.
-  const ultimaMarcada = useRef(0);
+  const ultimaMarcada = useRef('');
   useEffect(() => {
     if (!grupo || !meuUid || !souMembro) return;
-    if (!conversaNaoLida(grupo, meuUid)) return;
-    if (msDe(grupo.data_postagem, Date.now()) <= ultimaMarcada.current) return;
-    ultimaMarcada.current = Date.now();
+    const ultima = [...mensagens].reverse().find(m => m.remetenteUid && m.remetenteUid !== meuUid);
+    if (!ultima || ultima.id === ultimaMarcada.current) return;
+    ultimaMarcada.current = ultima.id;
     marcarComoLida(grupo.id, meuUid);
-  }, [grupo?.data_postagem, grupo?.quemEnviou, meuUid, souMembro]);
+  }, [mensagens.length, meuUid, souMembro, !!grupo]);
 
   // ✓ enviada · ✓✓ azul quando TODOS os outros participantes já leram.
   const renderTicks = (item: any) => {
@@ -186,7 +194,9 @@ export default function GrupoChat({ navigation, route }: any) {
     if (!grupo || !meuUid || !souMembro) return;
     setEnviando(true);
     try {
-      await enviarMensagemGrupo(grupo, { uid: meuUid, nome: eu.nome, foto: eu.foto }, conteudo);
+      const nova = await enviarMensagemGrupo(grupo, { uid: meuUid, nome: eu.nome, foto: eu.foto }, conteudo);
+      const l = mensagemLegada(nova, nomesRef.current);
+      setMensagens(prev => prev.some(m => m.id === l.id) ? prev : [...prev, l]);
     } catch (e) {
       console.log('Erro ao enviar no grupo:', e);
       Alert.alert('Erro', 'Não foi possível enviar.');
@@ -202,7 +212,10 @@ export default function GrupoChat({ navigation, route }: any) {
     if (editandoId) {
       const id = editandoId;
       setEditandoId(null);
-      try { await editarMensagemGrupo(id, t); }
+      try {
+        await editarMensagemGrupo(id, t);
+        setMensagens(prev => prev.map(m => m.id === id ? { ...m, mensagem: t, editada: true } : m));
+      }
       catch { Alert.alert('Erro', 'Não foi possível editar a mensagem.'); }
       return;
     }
@@ -219,7 +232,7 @@ export default function GrupoChat({ navigation, route }: any) {
     const novo = !silenciado;
     setSilenciado(novo);
     try {
-      await updateDoc(doc(db, 'usuarios', meuUid), { silenciados: novo ? arrayUnion(grupoId) : arrayRemove(grupoId) });
+      await silenciarConversa(grupoId, novo);
     } catch { setSilenciado(!novo); }
   };
 
@@ -249,7 +262,7 @@ export default function GrupoChat({ navigation, route }: any) {
   const apagarParaMim = async (msg: any) => {
     setMenuMsg(null);
     if (!meuUid) return;
-    try { await apagarMensagemParaMim(msg.id, meuUid); }
+    try { await apagarMensagemParaMim(msg.id, meuUid); setMensagens(prev => prev.filter(m => m.id !== msg.id)); }
     catch { Alert.alert('Erro', 'Não foi possível apagar.'); }
   };
 
@@ -303,14 +316,9 @@ export default function GrupoChat({ navigation, route }: any) {
     setInfoAberta(false);
     depoisDeFechar(() => setAdicionarAberto(true));
     try {
-      const snap = await getDocs(query(collection(db, 'match_solicitacoes'),
-        where('status', '==', 'aceito'), where('membros', 'array-contains', meuUid)));
-      const uids = [...new Set(snap.docs.map(d => d.data().membros?.find((u: string) => u !== meuUid)).filter(Boolean))] as string[];
-      const pessoas = await Promise.all(uids.map(async uid => {
-        const u: any = (await getDoc(doc(db, 'usuarios', uid))).data() || {};
-        return { uid, nome: u.nome_completo || 'Usuário', foto: u.foto || null };
-      }));
-      setMeusElos(pessoas);
+      const vistos = new Set<string>();
+      const elos = (await listarElos()).filter(e => { if (vistos.has(e.outro.id)) return false; vistos.add(e.outro.id); return true; });
+      setMeusElos(elos.map(e => ({ uid: e.outro.id, nome: e.outro.nome, foto: urlArquivo(e.outro.fotoId) })));
     } catch { setMeusElos([]); }
   };
 
@@ -321,7 +329,7 @@ export default function GrupoChat({ navigation, route }: any) {
     setAdicionando(true);
     const falhas: string[] = [];
     try {
-      if (selMatches.length) await adicionarMembros(grupo, { uid: meuUid, nome: eu.nome }, selMatches);
+      if (selMatches.length) { await adicionarMembros(grupo, { uid: meuUid, nome: eu.nome }, selMatches); await recarregarGrupo(); }
       for (const p of selConvidados) {
         try { await enviarConviteGrupo(grupo, { uid: meuUid, nome: eu.nome }, p.uid); }
         catch (e: any) { falhas.push(`${p.nome.split(' ')[0]}: ${e?.message || 'erro ao convidar'}`); }
@@ -609,7 +617,7 @@ export default function GrupoChat({ navigation, route }: any) {
                   {(grupo?.banidos || []).map(uid => (
                     <View key={uid} style={styles.membro}>
                       <Text style={[styles.membroNome, { color: CORES_SYMBIUS.textoSec }]} numberOfLines={1}>
-                        {grupo?.dadosMembros?.[uid]?.nome || 'Pessoa banida'}
+                        {grupo?.nomesBanidos?.[uid] || grupo?.dadosMembros?.[uid]?.nome || 'Pessoa banida'}
                       </Text>
                       <TouchableOpacity style={styles.btnDesbanir} onPress={() => desbanirMembro(grupo!, uid).catch(() => Alert.alert('Erro', 'Não foi possível desbanir.'))}>
                         <Text style={styles.btnAdminTxt}>Desbanir</Text>

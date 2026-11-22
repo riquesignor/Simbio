@@ -5,11 +5,9 @@ import {
   SafeAreaView, StatusBar, TextInput, ActivityIndicator,
   Modal, Animated, useWindowDimensions, Platform
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import { dispararPush } from '../services/pushNotificationsService';
-import {
-  collection, query, orderBy, getDocs, updateDoc, doc
-} from 'firebase/firestore';
+import { listarPosts, adminListarUsuarios, adminAlterarUsuario, ErroApi, type UsuarioAdmin } from '../api';
+import { postLegado } from '../api/legado';
+
 import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -117,6 +115,14 @@ const AnimatedCounter = ({ value, style, duration = 1200 }: any) => {
   return <Text style={style}>{display.toLocaleString('pt-BR')}</Text>;
 };
 
+// Conta da API → campos que o painel já usava (status 0 pendente · 1 ativo · 2 suspenso)
+const usuarioAdminLegado = (u: UsuarioAdmin) => ({
+  uid: u.id, nome_completo: u.nome, email_escolar: u.email, ra: u.ra ?? 'N/A', tipo: u.tipo,
+  status: u.status === 'ativo' ? 1 : u.status === 'suspenso' ? 2 : 0,
+  turma: u.serie ? [u.serie, u.curso, u.sala].filter(Boolean).join(' - ') : 'N/A',
+  cadastrado_em: u.criadoEm,
+});
+
 export default function Admin({ navigation, route }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const insets = useSafeAreaInsets();
@@ -197,12 +203,15 @@ export default function Admin({ navigation, route }: any) {
   const carregar = async () => {
     setLoading(true);
     try {
-      const [snapPosts, snapUsuarios] = await Promise.all([
-        getDocs(query(collection(db, 'posts'), orderBy('visualizacoes', 'desc'))),
-        getDocs(query(collection(db, 'usuarios'), orderBy('nome_completo', 'asc'))),
-      ]);
-      const ps = snapPosts.docs.map(d => ({ id: d.id, ...d.data() }));
-      const us = snapUsuarios.docs.map(d => ({ uid: d.id, ...d.data() }));
+      // todas as contas (de 100 em 100) e todos os posts, inclusive os ocultos
+      const todos: UsuarioAdmin[] = [];
+      for (let pagina = 1; pagina <= 50; pagina++) {
+        const lote = await adminListarUsuarios({ pagina, tamanho: 100 });
+        todos.push(...lote);
+        if (lote.length < 100) break;
+      }
+      const ps = (await listarPosts(true)).map(postLegado).sort((a, b) => (b.visualizacoes || 0) - (a.visualizacoes || 0));
+      const us = todos.map(usuarioAdminLegado).sort((a, b) => a.nome_completo.localeCompare(b.nome_completo));
       setPosts(ps);
       setUsuarios(us);
       const t: Record<string, string> = {};
@@ -262,31 +271,23 @@ export default function Admin({ navigation, route }: any) {
     try { await carregar(); } catch (e) { console.error(e); } finally { setRefreshing(false); }
   };
 
-  // Avisa a pessoa quando a conta é suspensa ou volta a ficar ativa.
-  const avisarMudancaStatus = (uid: string, antes: number, depois: number) => {
-    if (antes === depois) return;
-    if (depois === 2) dispararPush({
-      destinatarioUid: uid,
-      titulo: 'Conta desativada',
-      corpo: 'Sua conta no Simbio foi desativada pela coordenação.',
-      dados: { tipo: 'conta_suspensa' },
-    });
-    else if (antes === 2 && depois === 1) dispararPush({
-      destinatarioUid: uid,
-      titulo: 'Conta reativada',
-      corpo: 'Sua conta no Simbio foi reativada. Bem-vindo de volta!',
-      dados: { tipo: 'conta_reativada' },
+  // O servidor avisa a pessoa por push quando a conta é suspensa ou reativada,
+  // e suspender derruba as sessões dela na hora.
+  const gravarUsuario = async (uid: string, tipo: string, status: number) => {
+    await adminAlterarUsuario(uid, {
+      tipo: tipo as any,
+      ...(status === 1 ? { status: 'ativo' as const } : status === 2 ? { status: 'suspenso' as const } : {}),
     });
   };
+  const mensagemErro = (e: unknown) => e instanceof ErroApi ? e.message : 'Falha ao salvar';
 
   const salvarUsuario = async (uid: string) => {
     setSalvando(prev => ({ ...prev, [uid]: true }));
     try {
-      await updateDoc(doc(db, 'usuarios', uid), { tipo: editTipo[uid], status: editStatus[uid] });
-      avisarMudancaStatus(uid, (usuarios.find((u: any) => u.uid === uid) as any)?.status, editStatus[uid]);
+      await gravarUsuario(uid, editTipo[uid], editStatus[uid]);
       setUsuarios(prev => prev.map((u: any) => u.uid === uid ? { ...u, tipo: editTipo[uid], status: editStatus[uid] } : u));
       setToast('Usuário atualizado');
-    } catch { setToast('Falha ao salvar'); }
+    } catch (e) { setToast(mensagemErro(e)); }
     finally { setSalvando(prev => ({ ...prev, [uid]: false })); }
   };
 
@@ -304,11 +305,10 @@ export default function Admin({ navigation, route }: any) {
     if (!usuarioBuscado) return;
     setSalvandoCartao(true);
     try {
-      await updateDoc(doc(db, 'usuarios', usuarioBuscado.uid), { tipo: cartaoTipo, status: cartaoStatus });
-      avisarMudancaStatus(usuarioBuscado.uid, usuarioBuscado.status, cartaoStatus);
+      await gravarUsuario(usuarioBuscado.uid, cartaoTipo, cartaoStatus);
       setUsuarios(prev => prev.map((u: any) => u.uid === usuarioBuscado.uid ? { ...u, tipo: cartaoTipo, status: cartaoStatus } : u));
       setToast(`${usuarioBuscado.nome_completo.split(' ')[0]} atualizado`);
-    } catch { setToast('Falha ao salvar'); }
+    } catch (e) { setToast(mensagemErro(e)); }
     finally { setSalvandoCartao(false); }
   };
 

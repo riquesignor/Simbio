@@ -4,15 +4,13 @@ import {
   StyleSheet, View, Text, TextInput, TouchableOpacity,
   Image, ScrollView, Alert, ActivityIndicator, Modal, StatusBar,
 } from 'react-native';
-import { db } from '../config/firebaseConfig';
-import { doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { publicarPost, editarPost, apagarPost, enviarBase64, ErroApi } from '../api';
 import { gerarIdLegivel } from '../utils/firestoreIds';
 import { MaterialIcons, Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CORES_SYMBIUS } from '../constants/coresSymbius';
 import { F } from '../constants/theme';
 import { escolherImagemBase64 } from '../utils/midiaNativa';
-import { dispararPushTodos } from '../services/pushNotificationsService';
 
 const CATEGORIAS_OPCOES = [
   { label: 'Avisos',        value: 'avisos',        icon: 'campaign'     },
@@ -56,41 +54,31 @@ export default function EditorPost({ route, navigation }: any) {
     }
     setLoading(true);
     try {
-      const tagsArray = tagsInput.split(',').map((t: string) => t.trim()).filter((t: string) => t !== '');
-      const postData = {
-        titulo:            titulo.trim(),
-        subtitulo:         subtitulo.trim(),
-        conteudo:          conteudo.trim(),
-        capa,
+      const tagsArray = tagsInput.split(',').map((t: string) => t.trim()).filter((t: string) => t !== '').slice(0, 10);
+      // capa nova (escolhida agora) sobe como arquivo; se não mudou, mantém a que já estava
+      const capaId = capa.startsWith('data:')
+        ? (await enviarBase64(capa, 'capa.jpg')).id
+        : current?.capaId ?? null;
+      const dados = {
+        titulo: titulo.trim(),
+        subtitulo: subtitulo.trim() || null,
+        corpo: conteudo.trim(),
         categoria,
-        autor:             autor.trim() || 'Gestão Simbio',
-        tags:              tagsArray,
-        ultimaAtualizacao: serverTimestamp(),
+        tags: tagsArray,
+        capaId,
       };
 
       if (postId) {
-        await updateDoc(doc(db, 'posts', postId), postData);
+        await editarPost(postId, dados);
         Alert.alert('Pronto!', 'Post atualizado.', [{ text: 'OK', onPress: () => voltar(navigation) }]);
       } else {
-        // ID legível (slug do título + sufixo curto) facilita achar o post no Firestore.
-        const idPost = gerarIdLegivel(postData.titulo);
-        await setDoc(doc(db, 'posts', idPost), {
-          ...postData,
-          visualizacoes:   0,
-          leitores:        [],
-          data_publicacao: serverTimestamp(),
-        });
-        const cat = CATEGORIAS_OPCOES.find(c => c.value === categoria)?.label || 'Mural';
-        dispararPushTodos({
-          titulo: `Novo post: ${cat}`,
-          corpo: postData.titulo,
-          dados: { tipo: 'novo_post', postId: idPost },
-        });
+        // o servidor publica e avisa todo mundo por push
+        await publicarPost(dados);
         Alert.alert('Pronto!', 'Post publicado.', [{ text: 'OK', onPress: () => voltar(navigation) }]);
       }
     } catch (e: any) {
       console.error(e);
-      Alert.alert('Erro', 'Falha ao salvar. Talvez a imagem seja muito grande.');
+      Alert.alert('Erro', e instanceof ErroApi ? e.message : 'Falha ao salvar. Talvez a imagem seja muito grande.');
     } finally {
       setLoading(false);
     }
@@ -109,7 +97,7 @@ export default function EditorPost({ route, navigation }: any) {
           onPress: async () => {
             setLoading(true);
             try {
-              await deleteDoc(doc(db, 'posts', postId));
+              await apagarPost(postId);
             } catch (e: any) {
               setLoading(false);
               Alert.alert('Erro ao excluir', e?.message || 'Verifique sua conexão ou permissões.');

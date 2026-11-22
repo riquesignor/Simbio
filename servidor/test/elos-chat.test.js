@@ -249,4 +249,13 @@ describe('Grupos', () => {
     assert.equal((await pedir(estranho, 'GET', `/conversas/${g.grupoId}/mensagens`)).status, 404);
     assert.equal((await pedir(dono, 'GET', '/conversas')).json.itens.find(c => c.id === g.grupoId).membros, 2);
   });
+
+  it('adicionar a um grupo que já existe: elo entra direto, os outros recebem convite', async () => {
+    const { aluno: dono, prof: amigo } = await parComElo();
+    const estranho = await criarAlunoAtivo(amb);
+    const g = (await pedir(dono, 'POST', '/grupos', { nome: 'Depois' })).json;
+    const r = (await pedir(dono, 'POST', `/grupos/${g.grupoId}/convites`, { membros: [amigo.id], paraIds: [estranho.id] })).json;
+    assert.deepEqual([r.adicionados, r.convitesEnviados], [1, 1]);
+    assert.equal((await pedir(amigo, 'GET', `/conversas/${g.grupoId}/mensagens`)).status, 200);
+  });
 });

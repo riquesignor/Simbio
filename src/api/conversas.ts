@@ -75,8 +75,8 @@ export const criarGrupo = (d: { nome: string; descricao?: string | null; materia
   requisitar<{ grupoId: string; convitesEnviados: number; adicionados: number }>('POST', '/grupos', { corpo: d });
 export const editarGrupo = (id: string, d: { nome?: string; descricao?: string | null; materia?: string | null; fotoId?: string | null }) =>
   requisitar<void>('PATCH', `/grupos/${id}`, { corpo: d });
-export const convidarParaGrupo = (id: string, paraIds: string[]) =>      // 409 se passar de 8 pessoas
-  requisitar<{ convitesEnviados: number }>('POST', `/grupos/${id}/convites`, { corpo: { paraIds } });
+export const convidarParaGrupo = (id: string, paraIds: string[], membros: string[] = []) =>   // elos (membros) entram direto; 409 se passar de 8
+  requisitar<{ convitesEnviados: number; adicionados: number }>('POST', `/grupos/${id}/convites`, { corpo: { paraIds, membros } });
 export const meusConvites = () => requisitar<{ itens: ConviteGrupo[] }>('GET', '/eu/convites').then(r => r.itens);
 export const responderConvite = (id: string, aceitar: boolean) =>
   requisitar<{ aceito: boolean; grupoId: string | null }>('POST', `/convites/${id}/responder`, { corpo: { aceitar } });
