@@ -113,11 +113,13 @@ Para a demonstração, abra `/saude` uns minutos antes.
 
 ### E-mail grátis (Brevo)
 
+O Render grátis **bloqueia as portas SMTP** (25/465/587), então o envio é pela **API HTTPS do Brevo**:
+
 1. Crie a conta em [brevo.com](https://brevo.com) (300 e-mails por dia no plano gratuito).
-2. **Senders & IP → Senders**: cadastre e confirme **um e-mail seu** como remetente (não precisa de domínio).
-3. **SMTP & API → SMTP**: copie o **login** (algo como `xxxx@smtp-brevo.com`) e crie uma **chave SMTP**.
-4. No Render: `SMTP_HOST=smtp-relay.brevo.com` · `SMTP_PORT=587` · `SMTP_USUARIO=<login>` ·
-   `SMTP_SENHA=<chave SMTP>` · `EMAIL_DE=Simbio <seu-email-confirmado>`.
+2. **Senders**: cadastre e confirme **um e-mail seu** como remetente (não precisa de domínio).
+3. **SMTP & API → aba API Keys → Generate a new API key** (começa com `xkeysib-`).
+4. No Render: `EMAIL_MODO=brevo` · `BREVO_API_KEY=<a chave>` · `EMAIL_DE=Simbio <seu-email-confirmado>`.
+   (As variáveis `SMTP_*` podem ser apagadas.)
 
 ## Peças prontas para encaixar rotas
 

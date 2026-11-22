@@ -27,8 +27,10 @@ const esquema = z.object({
   DOMINIOS_ALUNO: z.string().default('escolas.anchieta.br'),
   DOMINIOS_FUNCIONARIO: z.string().default('anchieta.br'),
 
-  // E-mail: "console" só escreve no terminal (desenvolvimento); "smtp" envia de verdade
-  EMAIL_MODO: z.enum(['console', 'smtp']).default('console'),
+  // E-mail: "console" só escreve no terminal (desenvolvimento); "smtp" ou "brevo" enviam de verdade.
+  // "brevo" usa a API HTTPS do Brevo: é o que funciona no Render grátis (que bloqueia as portas SMTP).
+  EMAIL_MODO: z.enum(['console', 'smtp', 'brevo']).default('console'),
+  BREVO_API_KEY: z.string().min(20).optional(),
   EMAIL_DE: z.string().default('Simbio <nao-responda@simbio.local>'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
@@ -51,8 +53,11 @@ const esquema = z.object({
   // Segredo das tarefas agendadas (lembretes). Sem ele a rota fica desligada.
   CRON_SECRET: z.string().min(32, 'CRON_SECRET precisa ter pelo menos 32 caracteres').optional(),
 }).superRefine((c, ctx) => {
-  if (c.NODE_ENV === 'production' && c.EMAIL_MODO !== 'smtp') {
-    ctx.addIssue({ code: 'custom', path: ['EMAIL_MODO'], message: 'Em produção use EMAIL_MODO=smtp' });
+  if (c.NODE_ENV === 'production' && c.EMAIL_MODO === 'console') {
+    ctx.addIssue({ code: 'custom', path: ['EMAIL_MODO'], message: 'Em produção use EMAIL_MODO=brevo (ou smtp)' });
+  }
+  if (c.EMAIL_MODO === 'brevo' && !c.BREVO_API_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['BREVO_API_KEY'], message: 'BREVO_API_KEY é obrigatória com EMAIL_MODO=brevo' });
   }
   if (c.EMAIL_MODO === 'smtp' && !(c.SMTP_HOST && c.SMTP_USUARIO && c.SMTP_SENHA)) {
     ctx.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'SMTP_HOST, SMTP_USUARIO e SMTP_SENHA são obrigatórios com EMAIL_MODO=smtp' });
