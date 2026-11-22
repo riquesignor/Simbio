@@ -42,7 +42,7 @@ export function criarApp({ cfg, db, enviarEmail, armazenamento, enviarPush, temp
     origin: (origem, cb) => cb(null, !origem || cfg.origensPermitidas.includes(origem.replace(/\/$/, ''))),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Simbio-Web'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Simbio-Web', 'X-Nome-Original'],
   }));
 
   app.use(rateLimit({

@@ -176,3 +176,13 @@ describe('Envio em base64 (seletor de imagens do app)', () => {
     assert.equal(exe.status, 400);
   });
 });
+
+describe('Upload pelo navegador (CORS)', () => {
+  it('o preflight libera o cabeçalho com o nome do arquivo', async () => {
+    const r = await amb.http('OPTIONS', '/arquivos', { cabecalhos: {
+      origin: 'https://app.teste', 'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type,x-nome-original',
+    } });
+    assert.match(r.headers.get('access-control-allow-headers') ?? '', /x-nome-original/i);
+  });
+});
