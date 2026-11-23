@@ -9,21 +9,15 @@ CREATE TABLE IF NOT EXISTS schema_migracoes (
   aplicada_em timestamptz NOT NULL DEFAULT now()
 );
 
--- gen_random_uuid(): embutida no PostgreSQL 13+. Em versão mais antiga, cria uma equivalente (UUID v4).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gen_random_uuid') THEN
-    EXECUTE $f$
-      CREATE FUNCTION gen_random_uuid() RETURNS uuid LANGUAGE sql VOLATILE AS $g$
-        SELECT (lpad(to_hex((random()*4294967295)::bigint), 8, '0') || '-' ||
-                lpad(to_hex((random()*65535)::int), 4, '0') || '-4' ||
-                lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
-                to_hex(8 + (random()*3)::int) || lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
-                lpad(to_hex((random()*281474976710655)::bigint), 12, '0'))::uuid
-      $g$;
-    $f$;
-  END IF;
-END $$;
+-- gen_random_uuid(): o PostgreSQL 13+ já tem (pg_catalog, que vem antes no caminho de busca e é a usada).
+-- Esta cópia em public só entra em ação em versão mais antiga. Sem blocos aninhados (o phpPgAdmin não entende).
+CREATE OR REPLACE FUNCTION public.gen_random_uuid() RETURNS uuid LANGUAGE sql VOLATILE AS $$
+  SELECT (lpad(to_hex((random()*4294967295)::bigint), 8, '0') || '-' ||
+          lpad(to_hex((random()*65535)::int), 4, '0') || '-4' ||
+          lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+          to_hex(8 + (random()*3)::int) || lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+          lpad(to_hex((random()*281474976710655)::bigint), 12, '0'))::uuid
+$$;
 
 -- ─────────────── 001_base.sql ───────────────
 -- ═══════════════════════════════════════════════════════════════════════════
