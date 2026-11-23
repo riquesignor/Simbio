@@ -26,10 +26,43 @@ CREATE TABLE IF NOT EXISTS schema_migracoes (
   aplicada_em timestamptz NOT NULL DEFAULT now()
 );
 `;
+// Hospedagem compartilhada (cPanel) costuma não ter as extensões citext e pgcrypto:
+//  - gen_random_uuid() já vem embutida no PostgreSQL 13+; abaixo dele, criamos uma igual.
+//  - citext vira text, com a regra de que e-mail é sempre gravado em minúsculas
+//    (a API já normaliza; o CHECK garante) e matéria única sem diferenciar maiúsculas.
+const semExtensoes = (conteudo) => conteudo
+  .replace(/^CREATE EXTENSION IF NOT EXISTS (pgcrypto|citext);.*$/gm, '-- (extensão $1 removida: não existe nesta hospedagem)')
+  .replace(/\bcitext\b/g, 'text');
+
+sql += `
+-- gen_random_uuid(): embutida no PostgreSQL 13+. Em versão mais antiga, cria uma equivalente (UUID v4).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gen_random_uuid') THEN
+    EXECUTE $f$
+      CREATE FUNCTION gen_random_uuid() RETURNS uuid LANGUAGE sql VOLATILE AS $g$
+        SELECT (lpad(to_hex((random()*4294967295)::bigint), 8, '0') || '-' ||
+                lpad(to_hex((random()*65535)::int), 4, '0') || '-4' ||
+                lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+                to_hex(8 + (random()*3)::int) || lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+                lpad(to_hex((random()*281474976710655)::bigint), 12, '0'))::uuid
+      $g$;
+    $f$;
+  END IF;
+END $$;
+`;
+
 for (const nome of arquivos) {
   const conteudo = fs.readFileSync(path.join(pasta, nome), 'utf8');
-  const hash = crypto.createHash('sha256').update(conteudo).digest('hex');
-  sql += `\n-- ─────────────── ${nome} ───────────────\n${conteudo}\n`;
+  const hash = crypto.createHash('sha256').update(conteudo).digest('hex');   // hash do ORIGINAL (igual ao migrar.js)
+  sql += `\n-- ─────────────── ${nome} ───────────────\n${semExtensoes(conteudo)}\n`;
+  if (nome === '001_base.sql') {
+    sql += `
+-- Sem citext: e-mail sempre em minúsculas; matéria e e-mail do responsável sem diferenciar maiúsculas
+ALTER TABLE usuarios ADD CONSTRAINT usuarios_email_minusculo CHECK (email = lower(email));
+CREATE UNIQUE INDEX materias_nome_sem_caixa ON materias (lower(nome));
+`;
+  }
   sql += `INSERT INTO schema_migracoes (nome, sha256) VALUES ('${nome}', '${hash}');\n`;
 }
 sql += `

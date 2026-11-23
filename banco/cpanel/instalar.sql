@@ -9,6 +9,22 @@ CREATE TABLE IF NOT EXISTS schema_migracoes (
   aplicada_em timestamptz NOT NULL DEFAULT now()
 );
 
+-- gen_random_uuid(): embutida no PostgreSQL 13+. Em versão mais antiga, cria uma equivalente (UUID v4).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gen_random_uuid') THEN
+    EXECUTE $f$
+      CREATE FUNCTION gen_random_uuid() RETURNS uuid LANGUAGE sql VOLATILE AS $g$
+        SELECT (lpad(to_hex((random()*4294967295)::bigint), 8, '0') || '-' ||
+                lpad(to_hex((random()*65535)::int), 4, '0') || '-4' ||
+                lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+                to_hex(8 + (random()*3)::int) || lpad(to_hex((random()*4095)::int), 3, '0') || '-' ||
+                lpad(to_hex((random()*281474976710655)::bigint), 12, '0'))::uuid
+      $g$;
+    $f$;
+  END IF;
+END $$;
+
 -- ─────────────── 001_base.sql ───────────────
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Simbio · 001_base.sql
@@ -18,8 +34,8 @@ CREATE TABLE IF NOT EXISTS schema_migracoes (
 -- Rode como o dono do banco (papel de migração). Não contém dados nem senhas.
 -- ═══════════════════════════════════════════════════════════════════════════
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid(), digest()
-CREATE EXTENSION IF NOT EXISTS citext;     -- e-mail sem diferenciar maiúsculas
+-- (extensão pgcrypto removida: não existe nesta hospedagem)
+-- (extensão text removida: não existe nesta hospedagem)
 
 -- ───────────────────────────────────────────────────────────────────────────
 -- 1. TIPOS
@@ -64,7 +80,7 @@ END $$;
 -- ───────────────────────────────────────────────────────────────────────────
 CREATE TABLE usuarios (
   id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  email                    citext NOT NULL UNIQUE,
+  email                    text NOT NULL UNIQUE,
   email_verificado_em      timestamptz,
   senha_hash               text,                          -- Argon2id. Nulo = ainda não definiu (conta migrada)
   nome_completo            text NOT NULL CHECK (char_length(btrim(nome_completo)) BETWEEN 2 AND 120),
@@ -179,7 +195,7 @@ CREATE TABLE consentimentos (
   aceito_em         timestamptz NOT NULL DEFAULT now(),
   ip                inet,
   responsavel_nome  text,
-  responsavel_email citext
+  responsavel_email text
 );
 CREATE INDEX consentimentos_usuario_idx ON consentimentos (usuario_id, documento);
 
@@ -208,7 +224,7 @@ ALTER TABLE usuarios
 -- ───────────────────────────────────────────────────────────────────────────
 CREATE TABLE materias (
   id   serial PRIMARY KEY,
-  nome citext NOT NULL UNIQUE,
+  nome text NOT NULL UNIQUE,
   area text CHECK (area IN ('exatas', 'humanas', 'biologicas', 'linguagens', 'tecnologia'))
 );
 
@@ -632,6 +648,10 @@ CREATE INDEX avaliacoes_professor_idx ON avaliacoes_professor (professor_id, cri
 CREATE VIEW usuarios_turma AS
 SELECT id, concat_ws(' - ', serie, curso, sala) AS turma FROM usuarios;
 
+
+-- Sem citext: e-mail sempre em minúsculas; matéria e e-mail do responsável sem diferenciar maiúsculas
+ALTER TABLE usuarios ADD CONSTRAINT usuarios_email_minusculo CHECK (email = lower(email));
+CREATE UNIQUE INDEX materias_nome_sem_caixa ON materias (lower(nome));
 INSERT INTO schema_migracoes (nome, sha256) VALUES ('001_base.sql', 'ef7cb5157e91085d4b8bef86ee115d30333215c9502de19d0afb7328b813c4c1');
 
 -- ─────────────── 002_seguranca.sql ───────────────

@@ -39,9 +39,16 @@ function criarPoolFalso(pg) {
 
 export async function criarAmbiente({ limites, falharEmail = false } = {}) {
   // DATE como texto, igual ao servidor real (db.js)
-  const pg = await PGlite.create({ extensions: { citext, pgcrypto }, parsers: { 1082: (v) => v } });
-  for (const nome of fs.readdirSync(MIGRACOES).filter(n => n.endsWith('.sql')).sort()) {
-    await pg.exec(fs.readFileSync(path.join(MIGRACOES, nome), 'utf8'));
+  // TESTE_CPANEL=1: banco no formato da hospedagem cPanel (sem citext/pgcrypto), pelo instalar.sql
+  const cpanel = process.env.TESTE_CPANEL === '1';
+  const pg = await PGlite.create({ extensions: cpanel ? {} : { citext, pgcrypto }, parsers: { 1082: (v) => v } });
+  if (cpanel) {
+    await pg.exec('CREATE ROLE simbio_app LOGIN; CREATE ROLE simbio_leitura LOGIN;');   // no cPanel: criados pela tela
+    await pg.exec(fs.readFileSync(path.join(MIGRACOES, '..', 'cpanel', 'instalar.sql'), 'utf8'));
+  } else {
+    for (const nome of fs.readdirSync(MIGRACOES).filter(n => n.endsWith('.sql')).sort()) {
+      await pg.exec(fs.readFileSync(path.join(MIGRACOES, nome), 'utf8'));
+    }
   }
   // A API roda como `simbio_app` (sujeita ao RLS), igual em produção
   await pg.exec('SET ROLE simbio_app');

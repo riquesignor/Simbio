@@ -69,7 +69,7 @@ export function criarRotasResumos({ db, cfg, enviarPush }) {
     }), req.query);
     const { rows } = await comoEu(req, c => c.query(
       `${SELECT_RESUMO}
-        WHERE ($2::citext IS NULL OR m.nome = $2::citext) AND ($3::uuid IS NULL OR r.autor_id = $3)
+        WHERE ($2::text IS NULL OR lower(m.nome::text) = lower($2::text)) AND ($3::uuid IS NULL OR r.autor_id = $3)
           AND ($4::timestamptz IS NULL OR r.criado_em < $4)
         ORDER BY ${q.ordem === 'populares' ? 'e.curtidas DESC, ' : ''}r.criado_em DESC LIMIT $5`,
       [req.usuario.id, q.materia ?? null, q.autor ?? null, q.antes ?? null, q.limite]));

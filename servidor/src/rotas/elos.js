@@ -39,7 +39,7 @@ export function criarRotasElos({ db, cfg, enviarPush, tempoReal }) {
                                   OR (s.status = 'recusada' AND s.respondida_em > now() - make_interval(days => $3))))
           AND ($2::text[] IS NULL OR EXISTS (
                 SELECT 1 FROM usuario_materias f JOIN materias fm ON fm.id = f.materia_id
-                 WHERE f.usuario_id = u.id AND f.uso = 'ensinar' AND fm.nome = ANY ($2::text[]::citext[])))
+                 WHERE f.usuario_id = u.id AND f.uso = 'ensinar' AND lower(fm.nome::text) = ANY (SELECT lower(x) FROM unnest($2::text[]) x)))
         GROUP BY u.id
         ORDER BY count(*) DESC, u.xp_total DESC
         LIMIT 50`,

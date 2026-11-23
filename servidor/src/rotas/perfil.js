@@ -66,8 +66,9 @@ export async function perfilVisto(c, alvoId, eu) {
 // Converte nomes de matéria em ids (recusa nome que não existe)
 export async function idsDeMaterias(c, nomes) {
   if (!nomes.length) return [];
-  // text[] convertido no SQL: funciona com qualquer driver (citext[] direto não)
-  const { rows } = await c.query(`SELECT id, nome FROM materias WHERE nome = ANY ($1::text[]::citext[])`, [nomes]);
+  // lower() dos dois lados: funciona com a coluna citext (Neon) ou text (cPanel, sem a extensão)
+  const { rows } = await c.query(
+    `SELECT id, nome FROM materias WHERE lower(nome::text) = ANY (SELECT lower(x) FROM unnest($1::text[]) x)`, [nomes]);
   if (rows.length !== new Set(nomes.map(n => n.toLowerCase())).size) throw invalido('materia_invalida', 'Matéria inexistente.');
   return rows.map(r => r.id);
 }
