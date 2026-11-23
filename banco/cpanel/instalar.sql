@@ -112,7 +112,7 @@ CREATE TABLE usuarios (
   CONSTRAINT aluno_tem_ra CHECK (tipo <> 'Aluno' OR ra IS NOT NULL OR status IN ('pendente', 'excluido'))
 );
 CREATE TRIGGER usuarios_atualizado BEFORE UPDATE ON usuarios
-  FOR EACH ROW EXECUTE FUNCTION tocar_atualizado_em();
+  FOR EACH ROW EXECUTE PROCEDURE tocar_atualizado_em();
 CREATE INDEX usuarios_ranking_idx ON usuarios (xp_total DESC) WHERE status = 'ativo';
 CREATE INDEX usuarios_turma_idx   ON usuarios (serie, curso, sala);
 
@@ -129,7 +129,7 @@ CREATE TABLE usuario_preferencias (
   atualizado_em   timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER usuario_preferencias_atualizado BEFORE UPDATE ON usuario_preferencias
-  FOR EACH ROW EXECUTE FUNCTION tocar_atualizado_em();
+  FOR EACH ROW EXECUTE PROCEDURE tocar_atualizado_em();
 
 -- Aparelhos que recebem push (antes: um único fcmToken por usuário)
 CREATE TABLE dispositivos_push (
@@ -178,7 +178,7 @@ CREATE TABLE auditoria (
 CREATE INDEX auditoria_usuario_idx ON auditoria (usuario_id, criado_em DESC);
 CREATE INDEX auditoria_acao_idx    ON auditoria (acao, criado_em DESC);
 CREATE TRIGGER auditoria_so_insere BEFORE UPDATE OR DELETE ON auditoria
-  FOR EACH ROW EXECUTE FUNCTION bloquear_alteracao();
+  FOR EACH ROW EXECUTE PROCEDURE bloquear_alteracao();
 
 -- LGPD: aceite de termos/privacidade e, se a escola exigir, do responsável
 CREATE TABLE consentimentos (
@@ -292,7 +292,7 @@ CREATE TABLE movimentos_xp (
 );
 CREATE INDEX movimentos_xp_usuario_idx ON movimentos_xp (usuario_id, criado_em DESC);
 CREATE TRIGGER movimentos_xp_so_insere BEFORE UPDATE OR DELETE ON movimentos_xp
-  FOR EACH ROW EXECUTE FUNCTION bloquear_alteracao();
+  FOR EACH ROW EXECUTE PROCEDURE bloquear_alteracao();
 
 -- Único jeito de mudar XP/Sementes: atualiza o saldo e grava o ledger na mesma
 -- transação. XP nunca fica negativo (decaimento para no zero); Sementes sem
@@ -366,7 +366,7 @@ CREATE TABLE posts (
   atualizado_em timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER posts_atualizado BEFORE UPDATE ON posts
-  FOR EACH ROW EXECUTE FUNCTION tocar_atualizado_em();
+  FOR EACH ROW EXECUTE PROCEDURE tocar_atualizado_em();
 CREATE INDEX posts_mural_idx ON posts (publicado_em DESC) WHERE NOT oculto;
 
 CREATE TABLE post_anexos (
@@ -408,7 +408,7 @@ CREATE TABLE resumos (
   atualizado_em timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER resumos_atualizado BEFORE UPDATE ON resumos
-  FOR EACH ROW EXECUTE FUNCTION tocar_atualizado_em();
+  FOR EACH ROW EXECUTE PROCEDURE tocar_atualizado_em();
 CREATE INDEX resumos_feed_idx  ON resumos (criado_em DESC) WHERE NOT privado;
 CREATE INDEX resumos_autor_idx ON resumos (autor_id, criado_em DESC);
 
@@ -448,9 +448,9 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER resumo_avaliacoes_autor BEFORE INSERT OR UPDATE ON resumo_avaliacoes
-  FOR EACH ROW EXECUTE FUNCTION impedir_autoavaliacao();
+  FOR EACH ROW EXECUTE PROCEDURE impedir_autoavaliacao();
 CREATE TRIGGER resumo_reacoes_autor BEFORE INSERT OR UPDATE ON resumo_reacoes
-  FOR EACH ROW EXECUTE FUNCTION impedir_autoavaliacao();
+  FOR EACH ROW EXECUTE PROCEDURE impedir_autoavaliacao();
 
 -- Contadores calculados (em vez de guardar mapas/contagens no documento)
 CREATE VIEW resumos_estatisticas AS
@@ -564,7 +564,7 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER mensagens_ultima AFTER INSERT ON mensagens
-  FOR EACH ROW EXECUTE FUNCTION marcar_ultima_mensagem();
+  FOR EACH ROW EXECUTE PROCEDURE marcar_ultima_mensagem();
 
 -- Denúncia guarda uma cópia do texto: o admin analisa SEM ler a conversa.
 CREATE TABLE denuncias (
@@ -924,7 +924,7 @@ END $$;
 
 DROP TRIGGER auditoria_so_insere ON auditoria;
 CREATE TRIGGER auditoria_so_insere BEFORE UPDATE OR DELETE ON auditoria
-  FOR EACH ROW EXECUTE FUNCTION auditoria_protegida();
+  FOR EACH ROW EXECUTE PROCEDURE auditoria_protegida();
 
 INSERT INTO schema_migracoes (nome, sha256) VALUES ('004_auditoria_exclusao.sql', 'faa748bf40a9b5573ff51233a7bd460427955190aa842ff1da274d5b3b5dc3e8');
 

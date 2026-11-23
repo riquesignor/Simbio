@@ -32,7 +32,10 @@ CREATE TABLE IF NOT EXISTS schema_migracoes (
 //    (a API já normaliza; o CHECK garante) e matéria única sem diferenciar maiúsculas.
 const semExtensoes = (conteudo) => conteudo
   .replace(/^CREATE EXTENSION IF NOT EXISTS (pgcrypto|citext);.*$/gm, '-- (extensão $1 removida: não existe nesta hospedagem)')
-  .replace(/\bcitext\b/g, 'text');
+  .replace(/\bcitext\b/g, 'text')
+  // PostgreSQL 10: gatilho com "EXECUTE PROCEDURE" (o "EXECUTE FUNCTION" só existe do 11 em diante;
+  // o jeito antigo funciona em todas as versões)
+  .replace(/EXECUTE FUNCTION/g, 'EXECUTE PROCEDURE');
 
 sql += `
 -- gen_random_uuid(): o PostgreSQL 13+ já tem (pg_catalog, que vem antes no caminho de busca e é a usada).
