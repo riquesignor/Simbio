@@ -11,3 +11,6 @@ dist/
 # Docker local e arquivos enviados no desenvolvimento
 docker.env
 servidor/dados-arquivos/
+
+# arquivos para subir no cPanel (gerados)
+entrega-cpanel/
