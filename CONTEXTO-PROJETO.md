@@ -29,7 +29,7 @@ Navegador (npm run web)               ─┘          + WebSocket /tempo-real (c
 | **API do app (produção do TCC)** | Render: `https://simbio.onrender.com` | Tem tempo real. Plano grátis dorme após 15 min (abrir `/saude` antes de usar). |
 | **Banco do app** | Neon (PostgreSQL 18, São Paulo) | Migrações em `banco/migrations` (`npm run migrar`). |
 | **Fotos/anexos** | Supabase Storage, bucket privado `arquivos` | `ARMAZENAMENTO_DRIVER=supabase` no Render. |
-| **E-mail do app** | Brevo pela API HTTPS (`EMAIL_MODO=brevo`) | O Render grátis bloqueia SMTP. Remetente verificado: `simbio.prjt@gmail.com`. |
+| **E-mail do app** | Brevo pela API HTTPS (`EMAIL_MODO=brevo`) | O Render grátis bloqueia SMTP. Remetente em `EMAIL_DE`, no painel. |
 | **Push** | Firebase Cloud Messaging | Chave da conta de serviço nas variáveis do Render. |
 | **Lembretes diários** | GitHub Actions → `POST /tarefas/diarias` | Segredos `API_URL` e `CRON_SECRET` no GitHub. |
 | **APK** | `eas build -p android --profile preview` | Endereço da API no `eas.json` (`EXPO_PUBLIC_API_URL`). |
@@ -38,10 +38,8 @@ Navegador (npm run web)               ─┘          + WebSocket /tempo-real (c
 - **`simbio.com.br`** → **landing page** do projeto: apresentação, simulação limitada do app
   (só demonstração, pode ser com dados de mentira) e "quer na sua escola? entre em contato".
   **Não precisa de chat em tempo real.**
-- **E-mail:** conta `nao-responda@simbio.com.br` criada (SMTP: `mail.simbio.com.br`, porta 465).
-- **`api.simbio.com.br`:** a mesma API instalada no cPanel (Setup Node.js App, Node 24, pasta
-  `/home/simbio/simbio-api`, entrada `app.cjs`) com banco PostgreSQL **10** do cPanel (`simbio_simbio`,
-  usuários `simbio_app` e `simbio_leitura`, instalado por `banco/cpanel/instalar.sql`).
+- **E-mail:** conta de envio criada no cPanel (dados só no painel).
+- **`api.simbio.com.br`:** a mesma API instalada no cPanel (Setup Node.js App, Node 24, entrada `app.cjs`) com banco PostgreSQL do cPanel (instalado por `banco/cpanel/instalar.sql`).
   `/saude` funciona, **mas o nginx da hospedagem bloqueia WebSocket** → sem chat ao vivo lá.
   Por isso o **app de verdade continua no Render+Neon**; a API do cPanel pode servir para o formulário de
   contato da landing ou ficar parada.

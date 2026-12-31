@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { dbAdmin } from './_lib/firebaseAdmin';
 import {
-  liberarCors, uidDoToken, permitePush, enviarParaTokens, TIPOS_SO_ADMIN, ehAdmin,
+  liberarCors, uidDoToken, permitePush, enviarParaTokens, TIPOS_DE_USUARIO, ehAdmin,
   mensagensNaoLidas, montarBloco, urlFoto,
 } from './_lib/push';
 
@@ -22,9 +22,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (destinatarioUid === remetenteUid) return res.status(200).json({ enviado: false, motivo: 'Destinatário é o próprio remetente' });
 
   try {
-    if (TIPOS_SO_ADMIN.has(dados.tipo)) {
+    if (!TIPOS_DE_USUARIO.has(dados.tipo)) {
       const remetente = (await dbAdmin.collection('usuarios').doc(remetenteUid).get()).data();
       if (!ehAdmin(remetente)) return res.status(403).json({ erro: 'Apenas administradores' });
+    }
+    if (dados.tipo === 'mensagem_grupo' && !dados.grupoId) {
+      return res.status(400).json({ erro: 'dados.grupoId é obrigatório' });
     }
     // Mensagem de grupo: os dois precisam ser membros, senão qualquer um
     // mandaria push "em nome" de um grupo do qual não participa.

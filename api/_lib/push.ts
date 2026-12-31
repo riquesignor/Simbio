@@ -47,9 +47,13 @@ const PREF_POR_TIPO: Record<string, string> = {
 // Avisos sobre a própria conta chegam sempre, independente das preferências.
 const TIPOS_OBRIGATORIOS = new Set(['conta_suspensa', 'conta_reativada']);
 
-// Só um administrador pode disparar esses tipos (senão qualquer usuário
-// logado poderia mandar "sua conta foi suspensa" pra outra pessoa).
-export const TIPOS_SO_ADMIN = new Set(['conta_suspensa', 'conta_reativada']);
+// O que um usuário comum pode disparar por /api/enviar-push. Qualquer outro tipo
+// (evento_admin, aviso_admin, novo_post...) exige administrador, senão alguém
+// logado poderia mandar um "aviso da escola" falso.
+export const TIPOS_DE_USUARIO = new Set([
+  'mensagem', 'mensagem_grupo', 'solicitacao_match', 'match_aceito',
+  'grupo_adicionado', 'convite_grupo', 'resumo_curtida', 'resumo_comentario',
+]);
 
 export const ehAdmin = (u: any) => String(u?.tipo || '').toLowerCase() === 'administrador';
 export const ehStaff = (u: any) => ehAdmin(u) || String(u?.tipo || '').toLowerCase() === 'gremista';

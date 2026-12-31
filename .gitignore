@@ -14,3 +14,19 @@ servidor/dados-arquivos/
 
 # arquivos para subir no cPanel (gerados)
 entrega-cpanel/
+
+# credenciais e chaves (nunca versionar)
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+credentials.json
+
+# cópia duplicada do projeto (sobra do ZIP do GitHub)
+/Simbio-main/

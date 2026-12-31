@@ -162,7 +162,7 @@ Escaneie o QR code com o Expo Go, ou pressione `a` / `i` pra abrir no emulador A
 node server.js
 ```
 
-Sobe o servidor WebSocket em `ws://localhost:3001`.
+Sobe o servidor WebSocket em `ws://localhost:3001`. É legado e não tem login: só aceita conexões da própria máquina e não deve ir para o ar.
 
 ### 6. Backend serverless (opcional, local)
 

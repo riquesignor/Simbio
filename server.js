@@ -1,6 +1,8 @@
+// LEGADO: o app não usa mais este servidor (o chat fica em servidor/src/tempo-real.js).
+// Não tem login, por isso só aceita conexões desta máquina. Não coloque no ar.
 const WebSocket = require('ws');
 
-const wss = new WebSocket.Server({ port: 3001 });
+const wss = new WebSocket.Server({ host: '127.0.0.1', port: 3001, maxPayload: 64 * 1024 });
 
 let rooms = {};
 
